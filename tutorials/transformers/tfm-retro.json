@@ -1,0 +1,71 @@
+{
+  "slug": "tfm-retro",
+  "title": "RETRO: Chunked Cross-Attention over Retrieved Neighbors",
+  "description": "Augment a transformer with cross-attention to nearest-neighbor text chunks pulled from an external datastore.",
+  "track": "transformers",
+  "tags": ["retrieval", "cross-attention", "retro"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/retro/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/retro/__init__.py",
+    "paper_title": "Improving language models by retrieving from trillions of tokens (RETRO)",
+    "paper_url": "https://arxiv.org/abs/2112.04426"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "advanced",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Split input into chunks of size m; for each chunk retrieve k nearest neighbors",
+    "Each neighbor is encoded with a small transformer encoder",
+    "Chunked cross-attention: queries are chunk tokens, keys/values are neighbor tokens",
+    "Autoregressive safety: chunk i attends to neighbors retrieved with chunk i-1 only"
+  ],
+  "learning_objectives": [
+    "Reshape an input into [B, num_chunks, chunk_len]",
+    "Encode neighbor chunks with a small encoder",
+    "Run chunked cross-attention from current chunk to neighbor tokens"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nimport math\n\nbatch, seq, d_model, heads = 1, 12, 16, 2\nchunk_len, k = 4, 2           # 3 chunks, 2 neighbors each\nnum_chunks = seq // chunk_len\nd_head = d_model // heads\n\n# Fake neighbor retrieval: for each chunk, fetch k neighbor chunks of length chunk_len.\nneighbors = torch.randn(batch, num_chunks, k, chunk_len, d_model)\n\n# Tiny neighbor encoder: one Linear is enough for the demo.\nencode_n = nn.Linear(d_model, d_model)\nencoded_n = encode_n(neighbors)   # [B, C, K, m, D]\n\n# Queries come from the main transformer stream.\nx = torch.randn(batch, seq, d_model)\n\n# --- Chunked cross-attention ---\n# Reshape main stream into [B, num_chunks, chunk_len, D]\nxc = x.view(batch, num_chunks, chunk_len, d_model)\n\nW_q = nn.Linear(d_model, d_model, bias=False)\nW_k = nn.Linear(d_model, d_model, bias=False)\nW_v = nn.Linear(d_model, d_model, bias=False)\nW_o = nn.Linear(d_model, d_model, bias=False)\n\nq = W_q(xc)                                             # [B, C, m, D]\nk_proj = W_k(encoded_n).view(batch, num_chunks, k * chunk_len, d_model)\nv_proj = W_v(encoded_n).view(batch, num_chunks, k * chunk_len, d_model)\n\ndef split(t, L):\n    return t.view(batch, num_chunks, L, heads, d_head).transpose(2, 3)\n\nq = split(q, chunk_len)\nk_proj = split(k_proj, k * chunk_len)\nv_proj = split(v_proj, k * chunk_len)\n\nscores = (q @ k_proj.transpose(-2, -1)) / math.sqrt(d_head)\nattn = F.softmax(scores, dim=-1)                        # [B, C, H, m, k*m]\nctx = (attn @ v_proj).transpose(2, 3).reshape(batch, num_chunks, chunk_len, d_model)\n\n# Add back to the main stream (residual style).\nout = xc + W_o(ctx)\nout = out.view(batch, seq, d_model)\n\nprint('num_chunks           :', num_chunks)\nprint('neighbors per chunk  :', k)\nprint('neighbors shape      :', neighbors.shape)\nprint('attn shape (B,C,H,m,k*m):', attn.shape)\nprint('output shape         :', out.shape)\n",
+  "annotations": [
+    {
+      "line_range": [1, 9],
+      "title": "Retrieval configuration",
+      "explanation": "Sequence of 12 tokens splits into 3 chunks of length 4. For each chunk we retrieve k=2 neighbor chunks. Real RETRO uses chunk size 64 and k=2 neighbors from a trillion-token datastore."
+    },
+    {
+      "line_range": [11, 16],
+      "title": "Fake retrieval + encoder",
+      "explanation": "In a real system, we'd have a frozen BERT encoder map chunks to vectors, then query a FAISS index. Here we fake it - neighbors has the final shape we would see after retrieval and encoding."
+    },
+    {
+      "line_range": [18, 23],
+      "title": "Reshape the main stream into chunks",
+      "explanation": "[B, seq, D] -> [B, num_chunks, chunk_len, D]. This alignment is the whole trick: now chunk i of queries can cross-attend to the neighbors retrieved for chunk i, in parallel across chunks."
+    },
+    {
+      "line_range": [25, 32],
+      "title": "Q/K/V projections",
+      "explanation": "Queries come from the main stream, keys and values from the encoded neighbors. Concatenating k neighbors of length m gives an effective 'memory' of length k*m per chunk."
+    },
+    {
+      "line_range": [34, 40],
+      "title": "Per-chunk head split",
+      "explanation": "We split heads *within* the chunked layout, so attention is computed independently for each chunk. Notice that different chunks never mix through this layer - that happens only in the standard self-attention blocks."
+    },
+    {
+      "line_range": [42, 47],
+      "title": "Cross-attention + residual",
+      "explanation": "Softmax across the concatenated k*m neighbor tokens, multiply by V, reshape back to [B, seq, D], and add to the main stream. This gives the model a parameter-light way to borrow facts from retrieved text without memorising them in its weights."
+    },
+    {
+      "line_range": [49, 54],
+      "title": "Inspect shapes",
+      "explanation": "The attention tensor has shape [B, C, H, m, k*m] - one pattern per chunk per head, relating the m chunk tokens to the k*m neighbor tokens. Scaling chunks up or retrieval size up only scales that inner k*m dim."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

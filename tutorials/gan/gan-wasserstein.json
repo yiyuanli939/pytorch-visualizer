@@ -1,0 +1,66 @@
+{
+  "slug": "gan-wasserstein",
+  "title": "Wasserstein GAN (WGAN)",
+  "description": "Replace the saturating BCE loss with the Wasserstein distance; enforce Lipschitz via weight clipping.",
+  "track": "gan",
+  "tags": ["gan", "wasserstein", "lipschitz", "weight-clipping"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/gan/wasserstein/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/gan/wasserstein/__init__.py",
+    "paper_title": "Wasserstein GAN",
+    "paper_url": "https://arxiv.org/abs/1701.07875"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "intermediate",
+  "prerequisites": ["gan-original"],
+  "key_concepts": [
+    "Critic f_w maximizes E[f(real)] - E[f(fake)] (no sigmoid, no BCE)",
+    "Generator minimizes -E[f(fake)]",
+    "f must be 1-Lipschitz; weight clipping is the original hack",
+    "Critic is trained more steps per G step (n_critic)"
+  ],
+  "learning_objectives": [
+    "Implement the WGAN critic and generator losses",
+    "Clip critic weights to enforce Lipschitz",
+    "See that the critic loss estimates the Wasserstein distance"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\nbatch = 4\nz_dim = 8\nx_dim = 6\nclip = 0.01\nn_critic = 3\n\nG = nn.Sequential(nn.Linear(z_dim, 16), nn.ReLU(), nn.Linear(16, x_dim))\n# f_w: a *critic*, not a classifier. No sigmoid.\nD = nn.Sequential(nn.Linear(x_dim, 16), nn.ReLU(), nn.Linear(16, 1))\n\n# WGAN paper uses RMSProp; Adam is avoided in original but works for a tiny demo.\nopt_g = torch.optim.RMSprop(G.parameters(), lr=5e-4)\nopt_d = torch.optim.RMSprop(D.parameters(), lr=5e-4)\n\nreal = 2.0 + torch.randn(batch, x_dim)\n\n# ----- Train the critic several steps -----\nfor _ in range(n_critic):\n    z = torch.randn(batch, z_dim)\n    fake = G(z).detach()\n    # Maximize E[f(real)] - E[f(fake)]  <=>  minimize negation\n    loss_d = -(D(real).mean() - D(fake).mean())\n    opt_d.zero_grad(); loss_d.backward(); opt_d.step()\n    # Weight clipping — the brute-force Lipschitz constraint\n    for p in D.parameters():\n        p.data.clamp_(-clip, clip)\n\n# ----- Generator step -----\nz = torch.randn(batch, z_dim)\nfake = G(z)\n# G minimizes -E[f(fake)]\nloss_g = -D(fake).mean()\nopt_g.zero_grad(); loss_g.backward(); opt_g.step()\n\nprint('W-estimate:', -loss_d.item(), 'loss_g:', loss_g.item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 9],
+      "title": "WGAN hyperparameters",
+      "explanation": "clip=0.01 is the paper's weight-clipping magnitude. n_critic=5 in the paper (we use 3 for a fast demo): the critic trains multiple steps per generator step so it can closely approximate the optimal f_w."
+    },
+    {
+      "line_range": [11, 13],
+      "title": "Critic, not classifier",
+      "explanation": "D returns a raw scalar — NO sigmoid, NO softmax. It estimates f(x), a 1-Lipschitz scoring function whose gap between real and fake expectations is the Wasserstein-1 distance (Kantorovich-Rubinstein duality)."
+    },
+    {
+      "line_range": [15, 17],
+      "title": "RMSProp not Adam",
+      "explanation": "The paper notes that Adam's momentum interacts badly with the non-stationary critic objective. RMSProp (or SGD) is more stable when the critic is trained close to optimum each step."
+    },
+    {
+      "line_range": [21, 30],
+      "title": "Critic inner loop + weight clipping",
+      "explanation": "Loss is -(mean real score - mean fake score). After each step we clamp every weight to [-0.01, 0.01]. This crude Lipschitz enforcement is what WGAN-GP later replaces with a gradient penalty, but it is the canonical WGAN."
+    },
+    {
+      "line_range": [32, 36],
+      "title": "Generator step",
+      "explanation": "G just maximizes the critic's score on its own samples. Unlike BCE-GAN, this loss never saturates: as the critic improves, G's gradient magnitude reflects the actual Wasserstein distance, giving a meaningful training signal throughout."
+    },
+    {
+      "line_range": [38, 38],
+      "title": "Loss as a distance estimate",
+      "explanation": "-loss_d = E[f(real)] - E[f(fake)] approximates W(P_r, P_g) up to the Lipschitz constant. Unlike GAN's BCE which can be ~0.69 forever, this number monotonically tracks training progress — a key qualitative advantage of WGAN."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

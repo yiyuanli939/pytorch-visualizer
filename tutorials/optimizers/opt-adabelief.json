@@ -1,0 +1,65 @@
+{
+  "slug": "opt-adabelief",
+  "title": "AdaBelief Optimizer",
+  "description": "Adam, but the second moment tracks the squared DEVIATION (g - m)^2 — the optimizer's 'surprise' — instead of raw g^2.",
+  "track": "optimizers",
+  "tags": ["optimizer", "adam", "adabelief", "variance"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/optimizers/ada_belief.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/optimizers/ada_belief.py",
+    "paper_title": "AdaBelief Optimizer: Adapting Stepsizes by the Belief in Observed Gradients",
+    "paper_url": "https://arxiv.org/abs/2010.07468"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "intermediate",
+  "prerequisites": ["opt-adam"],
+  "key_concepts": [
+    "s_t = beta2 * s_{t-1} + (1 - beta2) * (g_t - m_t)^2 — EMA of deviation from the momentum",
+    "s is small when gradient matches expectation -> big update; s is big when gradient surprises -> small update",
+    "Identical to Adam everywhere else — one-line modification"
+  ],
+  "learning_objectives": [
+    "Contrast Adam's v update with AdaBelief's s update",
+    "Observe s grow when the gradient suddenly changes sign or magnitude",
+    "Implement AdaBelief in a dozen lines"
+  ],
+  "code": "import torch\n\ntorch.manual_seed(0)\n\ntheta = torch.tensor([2.0, 2.0], requires_grad=True)\nlr = 0.1\nbeta1, beta2, eps = 0.9, 0.999, 1e-8\nm = torch.zeros_like(theta)\ns = torch.zeros_like(theta)\n\n# Fabricate 'surprising' gradients for coord 0 (sign flip) and steady for coord 1.\ngrad_sequence = [\n    torch.tensor([1.0, 1.0]),\n    torch.tensor([-1.0, 1.0]),\n    torch.tensor([-1.0, 1.0]),\n    torch.tensor([-1.0, 1.0]),\n]\n\nfor t, g in enumerate(grad_sequence, start=1):\n    m = beta1 * m + (1 - beta1) * g\n    # the ONLY difference vs. Adam:\n    s = beta2 * s + (1 - beta2) * (g - m) ** 2 + eps\n\n    m_hat = m / (1 - beta1 ** t)\n    s_hat = s / (1 - beta2 ** t)\n\n    with torch.no_grad():\n        theta -= lr * m_hat / (torch.sqrt(s_hat) + eps)\n\n    print(f'step {t}: g={g.tolist()}')\n    print(f'         m ={m.tolist()}')\n    print(f'         s ={s.tolist()}   (small = belief, large = surprise)')\n    print(f'         theta={theta.detach().tolist()}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 9],
+      "title": "State: m and s (not v)",
+      "explanation": "The variable name changes from v (second raw moment) to s (second central moment) to signal the conceptual shift. m is the same as Adam."
+    },
+    {
+      "line_range": [11, 17],
+      "title": "A tailored gradient sequence",
+      "explanation": "Coord 0's gradient flips from +1 to -1 at step 2 — a surprise. Coord 1 stays at +1 — the 'belief' is correct. We want to see s blow up on coord 0 and stay small on coord 1."
+    },
+    {
+      "line_range": [19, 21],
+      "title": "Momentum update — unchanged",
+      "explanation": "m is Adam's usual first-moment EMA — our best running estimate of what g should be."
+    },
+    {
+      "line_range": [22, 22],
+      "title": "The AdaBelief change",
+      "explanation": "Instead of (1-beta2)*g^2 we use (1-beta2)*(g - m)^2. This is the 'belief' term: how far the current gradient deviates from what momentum predicted. When the gradient 'agrees' with m, the term is ~0 -> big step; when it disagrees, the term spikes -> small step."
+    },
+    {
+      "line_range": [24, 28],
+      "title": "Bias correction, then Adam-style step",
+      "explanation": "From here on everything is identical to Adam: bias-correct m and s, divide m_hat by sqrt(s_hat)+eps, apply the step. The single conceptual change is that one line above."
+    },
+    {
+      "line_range": [30, 33],
+      "title": "Read the output",
+      "explanation": "For coord 1 (steady gradient), s stays small after step 1 — so each step is relatively large (trust the signal). For coord 0 (sign flip at step 2), s jumps — AdaBelief slows down until the new direction is confirmed by subsequent gradients. This is the core intuition."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

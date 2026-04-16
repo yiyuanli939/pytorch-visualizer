@@ -1,0 +1,66 @@
+{
+  "slug": "rhn-cell",
+  "title": "Recurrent Highway Network Cell",
+  "description": "An RHN cell stacks depth-wise highway transitions inside a single timestep, gating between the old state and a fresh tanh candidate.",
+  "track": "recurrent_highway_networks",
+  "tags": ["rnn", "highway-networks", "gating", "depth"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/recurrent_highway_networks/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/recurrent_highway_networks/__init__.py",
+    "paper_title": "Recurrent Highway Networks",
+    "paper_url": "https://arxiv.org/abs/1607.03474"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "intermediate",
+  "prerequisites": ["lstm-cell"],
+  "key_concepts": [
+    "Each timestep performs `depth` micro-steps, letting the transition function be deep without stacking full RNN layers",
+    "Highway update s = h*g + s*(1-g) interpolates between candidate and carry, analogous to LSTM forget/input gates tied together",
+    "Input x enters only at d=0; deeper micro-steps refine the state using hidden-only projections",
+    "Sharing one hg-projection per depth halves parameters vs a Linear-per-gate"
+  ],
+  "learning_objectives": [
+    "Run a 2-depth RHN micro-iteration for a single token",
+    "See how the carry gate couples the candidate and the residual stream",
+    "Observe that x is injected only at the first micro-step"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\nbatch, input_size, hidden_size, depth = 2, 4, 8, 2\n\n# One Linear per micro-step, each producing [h_pre, g_pre] of width 2*hidden.\nhidden_lin = nn.ModuleList([nn.Linear(hidden_size, 2 * hidden_size) for _ in range(depth)])\n# x enters only at d=0, so a single input projection is enough.\ninput_lin = nn.Linear(input_size, 2 * hidden_size, bias=False)\n\nx = torch.randn(batch, input_size)\ns = torch.zeros(batch, hidden_size)   # carry stream\n\nfor d in range(depth):\n    if d == 0:\n        hg = input_lin(x) + hidden_lin[d](s)\n    else:\n        # Deeper micro-steps do not see x directly; they refine s only.\n        hg = hidden_lin[d](s)\n\n    # Split fused projection into candidate logits and transform-gate logits.\n    h = torch.tanh(hg[:, :hidden_size])      # new candidate state\n    g = torch.sigmoid(hg[:, hidden_size:])   # transform gate T; carry = 1 - T\n\n    # Highway update: when g->0 we keep s untouched (identity shortcut),\n    # when g->1 we fully replace s with h.\n    s = h * g + s * (1 - g)\n\nprint(s.shape, s.mean().item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 6],
+      "title": "Setup",
+      "explanation": "depth controls how many highway micro-steps run per timestep. With depth=1 the cell is essentially a gated tanh RNN; higher depth makes the *transition function* deep, which the paper shows is more important than stacking layers."
+    },
+    {
+      "line_range": [8, 11],
+      "title": "Projections",
+      "explanation": "Each depth gets its own hidden_lin because parameters are untied along depth. The input projection is a single Linear because x is used only at d=0 — a notable asymmetry with LSTM stacks."
+    },
+    {
+      "line_range": [13, 14],
+      "title": "Initial state",
+      "explanation": "RHNs have a single state s (no separate cell state). s is the carry stream that highway connections will continuously reroute."
+    },
+    {
+      "line_range": [16, 21],
+      "title": "Inject x only at d=0",
+      "explanation": "At the first micro-step, the input contributes to the pre-activation. All deeper micro-steps operate on s alone, so they act like a learned iterative refinement of the state."
+    },
+    {
+      "line_range": [22, 25],
+      "title": "Candidate and gate",
+      "explanation": "Each pre-activation is split: the left half becomes the new candidate h (bounded by tanh), the right half becomes the transform gate g (sigmoid). This tied-gate design is simpler than LSTM's separate f and i."
+    },
+    {
+      "line_range": [27, 29],
+      "title": "Highway update",
+      "explanation": "s <- h*g + s*(1-g). When g is near 0 the update is the identity — gradients flow unchanged — so stacking many micro-steps is safe. When g is near 1 the state is overwritten by the fresh candidate."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,66 @@
+{
+  "slug": "tfm-fnet",
+  "title": "FNet: Fourier Mixing",
+  "description": "Replace self-attention with two stacked 2D Fourier transforms, keeping only the real part.",
+  "track": "transformers",
+  "tags": ["attention-free", "fourier", "fnet"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/fnet/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/fnet/__init__.py",
+    "paper_title": "FNet: Mixing Tokens with Fourier Transforms",
+    "paper_url": "https://arxiv.org/abs/2105.03824"
+  },
+  "estimated_minutes": 5,
+  "difficulty": "beginner",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "FFT along the hidden dim then along the sequence dim (or vice versa)",
+    "Take the real part of the complex result to stay in R",
+    "Zero parameters for the mixer - all learning lives in the FFNs that follow",
+    "Fast: O(T log T) per layer; well-suited for long sequences"
+  ],
+  "learning_objectives": [
+    "Implement an FNet mixing block in three lines of PyTorch",
+    "Compare parameter counts vs self-attention",
+    "See that the output already shows cross-token mixing despite no learned weights"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\nclass FNetBlock(nn.Module):\n    def __init__(self, d_model, d_ff):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(d_model)\n        self.ln2 = nn.LayerNorm(d_model)\n        self.fc1 = nn.Linear(d_model, d_ff)\n        self.fc2 = nn.Linear(d_ff, d_model)\n\n    def fourier_mix(self, x):\n        # x: [B, T, D].   FFT over hidden, then over sequence; keep real part.\n        x = torch.fft.fft(x, dim=-1)\n        x = torch.fft.fft(x, dim=-2)\n        return x.real\n\n    def forward(self, x):\n        # Pre-norm residual around the Fourier mixer.\n        x = x + self.fourier_mix(self.ln1(x))\n        # Standard FFN with GELU.\n        h = self.fc2(torch.nn.functional.gelu(self.fc1(self.ln2(x))))\n        return x + h\n\nbatch, seq, d_model, d_ff = 2, 12, 32, 128\nblock = FNetBlock(d_model, d_ff)\nx = torch.randn(batch, seq, d_model)\ny = block(x)\n\n# Token mixing sanity check: perturbing position 0 changes ALL output positions.\nx2 = x.clone()\nx2[:, 0] += 10.0\ny2 = block(x2)\nchange = (y - y2).norm(dim=-1)    # [B, T]\nprint('per-position change after perturbing position 0:', change[0].tolist())\nprint('params in FNet block :', sum(p.numel() for p in block.parameters()))\n",
+  "annotations": [
+    {
+      "line_range": [1, 10],
+      "title": "A transformer block with no attention",
+      "explanation": "Only two LayerNorms and one FFN are learnable - the mixing step has zero parameters. A real FNet stacks several of these blocks."
+    },
+    {
+      "line_range": [12, 16],
+      "title": "Fourier mixer",
+      "explanation": "Two FFTs: first over the hidden dim (d_model), then over the sequence dim. Taking .real keeps us in R and discards the imaginary phase - this throws information away but lets us skip ever dealing with complex tensors downstream."
+    },
+    {
+      "line_range": [18, 22],
+      "title": "Block wiring",
+      "explanation": "Pre-LN residuals mirror the standard transformer layout: one residual around the mixer, one around the FFN. This makes FNet a drop-in replacement when you are willing to give up some accuracy for speed."
+    },
+    {
+      "line_range": [24, 28],
+      "title": "Forward pass",
+      "explanation": "No Q, K, V, no softmax. The sequence dim FFT is what lets position 0 influence position T-1 - it mixes globally, like attention, but in O(T log T) time."
+    },
+    {
+      "line_range": [30, 34],
+      "title": "Token mixing probe",
+      "explanation": "Perturbing position 0 changes every output position, confirming the Fourier step really does mix across the sequence. If you skipped the sequence-dim FFT, only position 0 would change."
+    },
+    {
+      "line_range": [35, 36],
+      "title": "Parameter count",
+      "explanation": "Compared to a self-attention block (which adds four dxd projections) FNet is dramatically smaller - the entire mixer is parameter-free."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

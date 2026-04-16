@@ -1,0 +1,66 @@
+{
+  "slug": "tfm-gpt",
+  "title": "GPT: Autoregressive Transformer Decoder",
+  "description": "Build a minimal GPT-style language model: token + position embeddings, causal attention, LM head.",
+  "track": "transformers",
+  "tags": ["language-model", "decoder", "gpt"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/gpt/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/gpt/__init__.py",
+    "paper_title": "Language Models are Unsupervised Multitask Learners (GPT-2)",
+    "paper_url": "https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-mha", "tfm-feed-forward", "tfm-positional-encoding"],
+  "key_concepts": [
+    "Decoder-only architecture: causal self-attention + FFN + LayerNorm, repeated N times",
+    "Tied embeddings: the output LM head shares weights with the input token embedding",
+    "Position embedding is learned, not sinusoidal, in GPT-2",
+    "Loss is next-token cross-entropy across every position"
+  ],
+  "learning_objectives": [
+    "Assemble a transformer block from first principles",
+    "Stack blocks into a causal language model",
+    "Run one forward + loss step on synthetic token ids"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nimport math\n\nclass CausalSelfAttention(nn.Module):\n    def __init__(self, d_model, heads):\n        super().__init__()\n        self.heads, self.d_head = heads, d_model // heads\n        self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)\n        self.proj = nn.Linear(d_model, d_model, bias=False)\n\n    def forward(self, x):\n        B, T, D = x.shape\n        q, k, v = self.qkv(x).chunk(3, dim=-1)\n        q = q.view(B, T, self.heads, self.d_head).transpose(1, 2)\n        k = k.view(B, T, self.heads, self.d_head).transpose(1, 2)\n        v = v.view(B, T, self.heads, self.d_head).transpose(1, 2)\n        scores = q @ k.transpose(-2, -1) / math.sqrt(self.d_head)\n        mask = torch.triu(torch.ones(T, T, device=x.device), 1).bool()\n        scores = scores.masked_fill(mask, float('-inf'))\n        attn = F.softmax(scores, dim=-1)\n        out = (attn @ v).transpose(1, 2).reshape(B, T, D)\n        return self.proj(out)\n\nclass Block(nn.Module):\n    def __init__(self, d_model, heads, d_ff):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(d_model)\n        self.attn = CausalSelfAttention(d_model, heads)\n        self.ln2 = nn.LayerNorm(d_model)\n        self.ff = nn.Sequential(nn.Linear(d_model, d_ff), nn.GELU(), nn.Linear(d_ff, d_model))\n\n    def forward(self, x):\n        x = x + self.attn(self.ln1(x))\n        x = x + self.ff(self.ln2(x))\n        return x\n\nclass GPT(nn.Module):\n    def __init__(self, vocab, d_model, heads, d_ff, n_layers, max_seq):\n        super().__init__()\n        self.tok = nn.Embedding(vocab, d_model)\n        self.pos = nn.Embedding(max_seq, d_model)\n        self.blocks = nn.ModuleList([Block(d_model, heads, d_ff) for _ in range(n_layers)])\n        self.ln_f = nn.LayerNorm(d_model)\n        # Tied LM head: share weights with the token embedding.\n        self.head = nn.Linear(d_model, vocab, bias=False)\n        self.head.weight = self.tok.weight\n\n    def forward(self, idx, targets=None):\n        B, T = idx.shape\n        pos = torch.arange(T, device=idx.device)\n        x = self.tok(idx) + self.pos(pos)[None]\n        for blk in self.blocks:\n            x = blk(x)\n        logits = self.head(self.ln_f(x))\n        if targets is None:\n            return logits, None\n        loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))\n        return logits, loss\n\nvocab, d_model, heads, d_ff, n_layers, max_seq = 50, 32, 4, 64, 2, 16\nmodel = GPT(vocab, d_model, heads, d_ff, n_layers, max_seq)\nidx = torch.randint(0, vocab, (2, 12))\ntargets = torch.randint(0, vocab, (2, 12))\nlogits, loss = model(idx, targets)\n\nprint('logits shape :', logits.shape)\nprint('loss         :', loss.item())\nprint('params       :', sum(p.numel() for p in model.parameters()))\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Imports",
+      "explanation": "A full GPT can be built with just nn.Linear, nn.Embedding, nn.LayerNorm, F.softmax, and F.cross_entropy. Everything else is tensor gymnastics."
+    },
+    {
+      "line_range": [6, 24],
+      "title": "Causal self-attention",
+      "explanation": "Single fused Linear for Q, K, V then split - this is faster than three separate Linears. The causal mask forces softmax to zero out the future; dropping it turns this into encoder-style attention."
+    },
+    {
+      "line_range": [26, 36],
+      "title": "Pre-norm block",
+      "explanation": "GPT-2 uses pre-LN residuals: LN then sublayer, add to residual. Pre-LN is more stable to train deep than post-LN (which was the original 'Attention Is All You Need' ordering)."
+    },
+    {
+      "line_range": [38, 48],
+      "title": "The model container",
+      "explanation": "Two embedding tables, N blocks, a final LayerNorm, and a tied LM head. Weight tying (head.weight = tok.weight) halves the parameter count of the output projection for free."
+    },
+    {
+      "line_range": [50, 60],
+      "title": "Forward + next-token loss",
+      "explanation": "Add token and position embeddings, run blocks, project to vocabulary. cross_entropy expects logits[N, vocab] and targets[N], so we flatten the batch and time axes together."
+    },
+    {
+      "line_range": [62, 70],
+      "title": "Run a tiny model end to end",
+      "explanation": "Random tokens give near-uniform loss (log vocab ~= 3.9). With real data and a few training steps this loss would drop immediately - that is the regular sanity check for a new GPT implementation."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

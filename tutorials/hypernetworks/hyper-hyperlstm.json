@@ -1,0 +1,81 @@
+{
+  "slug": "hyper-hyperlstm",
+  "title": "HyperLSTM: Dynamic Weight Scaling via a Hypernetwork",
+  "description": "A small hyper-LSTM produces per-timestep scale vectors that modulate the main LSTM's weight matrices.",
+  "track": "hypernetworks",
+  "tags": ["hypernetwork", "lstm", "recurrent", "weight-generation"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/hypernetworks/hyper_lstm.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/hypernetworks/hyper_lstm.py",
+    "paper_title": "HyperNetworks",
+    "paper_url": "https://arxiv.org/abs/1609.09106"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "advanced",
+  "prerequisites": ["lstm"],
+  "key_concepts": [
+    "A hypernetwork generates parameters for a main network dynamically",
+    "For LSTMs, generating full W_hh each step is too expensive — instead generate *scale vectors* d(z)",
+    "The effective weight is diag(d_h) @ W_hh, which costs O(d) per step",
+    "The hyper-LSTM's input is the main LSTM's input and previous hidden state"
+  ],
+  "learning_objectives": [
+    "Run one HyperLSTM step end-to-end on a toy sequence",
+    "Compute the scaling vectors z_h, z_x, z_b from the hyper hidden state",
+    "Use them to modulate the main LSTM's gate pre-activations"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\nbatch, in_dim, hidden, hyper_hidden, n_z = 2, 4, 6, 3, 2\n\n# Main LSTM weights (generated scale vectors will modulate these)\nW_hh = nn.Linear(hidden, 4 * hidden, bias=False)  # recurrent\nW_xh = nn.Linear(in_dim, 4 * hidden, bias=False)  # input\nbias = torch.zeros(4 * hidden)\n\n# Hyper LSTM cell (tiny) — produces a hidden state used to generate scales\nhyper_cell = nn.LSTMCell(in_dim + hidden, hyper_hidden)\n\n# Projections from hyper hidden -> low-rank code z (size n_z)\nproj_z_h = nn.Linear(hyper_hidden, n_z)\nproj_z_x = nn.Linear(hyper_hidden, n_z)\nproj_z_b = nn.Linear(hyper_hidden, n_z)\n\n# Maps z -> scale vectors d of size 4*hidden (one scale per gate row)\nto_d_h = nn.Linear(n_z, 4 * hidden, bias=False)\nto_d_x = nn.Linear(n_z, 4 * hidden, bias=False)\nto_d_b = nn.Linear(n_z, 4 * hidden)\n\n# Initial states for a single time step\nx_t = torch.randn(batch, in_dim)\nh_prev = torch.zeros(batch, hidden)\nc_prev = torch.zeros(batch, hidden)\nh_hyp = torch.zeros(batch, hyper_hidden)\nc_hyp = torch.zeros(batch, hyper_hidden)\n\n# 1) Hyper LSTM step: input is main input concat main prev hidden\nhyper_in = torch.cat([x_t, h_prev], dim=-1)\nh_hyp, c_hyp = hyper_cell(hyper_in, (h_hyp, c_hyp))\n\n# 2) Generate scale vectors from the hyper hidden state\nd_h = to_d_h(proj_z_h(h_hyp))   # [batch, 4*hidden]\nd_x = to_d_x(proj_z_x(h_hyp))   # [batch, 4*hidden]\nd_b = to_d_b(proj_z_b(h_hyp))   # [batch, 4*hidden]\n\n# 3) Modulated gate pre-activations: d * (W @ x) elementwise\ngates = d_h * W_hh(h_prev) + d_x * W_xh(x_t) + d_b + bias\ni, f, g, o = gates.chunk(4, dim=-1)\ni, f, o = torch.sigmoid(i), torch.sigmoid(f), torch.sigmoid(o)\ng = torch.tanh(g)\n\n# 4) Standard LSTM state update\nc_t = f * c_prev + i * g\nh_t = o * torch.tanh(c_t)\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Setup",
+      "explanation": "Main LSTM has hidden=6. The hyper LSTM is tiny (hyper_hidden=3) and emits a low-rank code z of size 2 that controls scales."
+    },
+    {
+      "line_range": [6, 9],
+      "title": "Main LSTM weights",
+      "explanation": "Standard LSTM: one 4*hidden output for the i/f/g/o gates, split between recurrent (W_hh) and input (W_xh) paths. These stay fixed — what changes per step is how they are scaled."
+    },
+    {
+      "line_range": [11, 12],
+      "title": "Hyper cell",
+      "explanation": "A small LSTMCell whose input is [main_input || main_previous_hidden]. Its hidden state is the 'controller signal' used to generate scales."
+    },
+    {
+      "line_range": [14, 22],
+      "title": "Two-stage scale generator",
+      "explanation": "The paper uses a low-rank bottleneck: project hyper hidden -> z (size n_z), then z -> scale d (size 4*hidden). This is much cheaper than learning hyper_hidden x 4*hidden directly and acts as a regularizer."
+    },
+    {
+      "line_range": [24, 29],
+      "title": "Initial states",
+      "explanation": "We take a single time step from zeros to show the mechanics. In a real loop these persist across t."
+    },
+    {
+      "line_range": [31, 33],
+      "title": "Run the hyper cell",
+      "explanation": "The hyper LSTM sees everything the main cell sees (x_t and h_prev), letting it condition the scales on the current context."
+    },
+    {
+      "line_range": [35, 38],
+      "title": "Generate scales",
+      "explanation": "Three separate scales: d_h modulates the recurrent path, d_x the input path, d_b the bias. Each is [batch, 4*hidden] — one multiplier per gate unit per example."
+    },
+    {
+      "line_range": [40, 44],
+      "title": "Modulated gates",
+      "explanation": "Element-wise: d_h * (W_hh h_prev) + d_x * (W_xh x_t) + d_b + bias. This is algebraically equivalent to using an effective weight diag(d_h) W_hh, but costs O(hidden) per step instead of O(hidden^2)."
+    },
+    {
+      "line_range": [46, 48],
+      "title": "Standard LSTM update",
+      "explanation": "Once the gates are computed, the state update c_t = f*c + i*g and h_t = o*tanh(c_t) is identical to a plain LSTM. The hypernetwork only reshaped *how* the gates were computed."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,61 @@
+{
+  "slug": "tfm-positional-encoding",
+  "title": "Sinusoidal Positional Encoding",
+  "description": "Fixed sine/cosine position signals added to token embeddings in the original transformer.",
+  "track": "transformers",
+  "tags": ["positional-encoding", "transformer"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/positional_encoding.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/positional_encoding.py",
+    "paper_title": "Attention Is All You Need",
+    "paper_url": "https://arxiv.org/abs/1706.03762"
+  },
+  "estimated_minutes": 6,
+  "difficulty": "beginner",
+  "prerequisites": [],
+  "key_concepts": [
+    "Each dimension is a sinusoid of a different wavelength (geometric progression)",
+    "Even dimensions use sine, odd dimensions use cosine",
+    "PE is additive: combined with token embeddings, not concatenated",
+    "Fixed (non-learned) encoding can extrapolate to longer sequences than seen at train time"
+  ],
+  "learning_objectives": [
+    "Construct the PE table of shape [max_len, d_model]",
+    "Add PE to an input embedding batch with broadcasting",
+    "Inspect the wavelength schedule"
+  ],
+  "code": "import torch\nimport math\n\nmax_len, d_model = 16, 32\n\n# Build the PE matrix once (non-learned, fixed).\npe = torch.zeros(max_len, d_model)\nposition = torch.arange(0, max_len, dtype=torch.float32).unsqueeze(1)   # [L, 1]\n# div_term[i] = 10000^(-2i/d), same schedule as RoPE / the paper.\ndiv_term = torch.exp(torch.arange(0, d_model, 2, dtype=torch.float32)\n                     * (-math.log(10000.0) / d_model))\n\n# Interleave sin / cos over the feature dimension.\npe[:, 0::2] = torch.sin(position * div_term)\npe[:, 1::2] = torch.cos(position * div_term)\n\n# Token embeddings for a toy batch [batch, seq, d_model]\nbatch, seq = 2, 10\nembed = torch.randn(batch, seq, d_model)\n\n# Additive: broadcast [seq, d_model] over batch.\nx = embed + pe[:seq]\n\n# Relative-shift property: PE(m+k) is a linear combination of PE(m).\n# Sanity check - the row norms are all equal (unit feature-wise variance by design).\nrow_norms = pe.norm(dim=-1)\nprint('all row norms equal:', torch.allclose(row_norms, row_norms[0], atol=1e-5))\nprint('PE shape:', pe.shape, '  input shape:', x.shape)\nprint('first 6 dims of position 0:', pe[0, :6].tolist())\nprint('first 6 dims of position 1:', pe[1, :6].tolist())\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Setup",
+      "explanation": "d_model must be even so we can split into (sin, cos) pairs. max_len is the longest sequence the table supports; we only slice it during forward."
+    },
+    {
+      "line_range": [6, 11],
+      "title": "Frequency schedule",
+      "explanation": "div_term is a geometric progression from 1 (fastest) down to 1/10000 (slowest). This logarithmic spread lets the network read off both fine-grained and coarse-grained position information from different feature dimensions."
+    },
+    {
+      "line_range": [13, 15],
+      "title": "Interleaved sin / cos",
+      "explanation": "Even indices get sin, odd indices get cos. Having both phases means PE(m+k) can be written as a linear function of PE(m) - this is what enables the model to learn relative-position lookups via linear attention weights."
+    },
+    {
+      "line_range": [17, 22],
+      "title": "Add to embeddings",
+      "explanation": "Positional info rides on top of content info, not concatenated. Because embeddings are learned and PE is fixed, the model learns how much positional content each feature channel should carry."
+    },
+    {
+      "line_range": [24, 29],
+      "title": "Inspection",
+      "explanation": "Every row of pe has identical L2 norm - a consequence of sin^2 + cos^2 = 1. This norm balance keeps positional and content contributions on comparable scales."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

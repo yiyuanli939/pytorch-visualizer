@@ -1,0 +1,71 @@
+{
+  "slug": "tfm-relative-mha",
+  "title": "Relative Multi-Head Attention",
+  "description": "Inject relative-position biases into the attention score so the model sees token distances directly.",
+  "track": "transformers",
+  "tags": ["attention", "positional-encoding", "transformer-xl"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/relative_mha.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/relative_mha.py",
+    "paper_title": "Transformer-XL: Attentive Language Models Beyond a Fixed-Length Context",
+    "paper_url": "https://arxiv.org/abs/1901.02860"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "advanced",
+  "prerequisites": ["tfm-mha", "tfm-positional-encoding"],
+  "key_concepts": [
+    "Decompose QK^T into content-content and content-position terms",
+    "Use a learned relative sinusoidal basis P_r instead of absolute P_m",
+    "Two global learnable biases u, v play the role of a query's position embedding",
+    "Left-shift trick makes the relative-score tensor aligned without gather ops"
+  ],
+  "learning_objectives": [
+    "Compute the two attention terms (content and relative-position)",
+    "Apply the Transformer-XL left-shift to align relative indices",
+    "See how relative attention differs from absolute positional encoding"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nimport math\n\nbatch, heads, seq, d_head = 1, 2, 6, 8\nd_model = heads * d_head\n\n# Content projections\nW_q = nn.Linear(d_model, d_model, bias=False)\nW_k = nn.Linear(d_model, d_model, bias=False)\nW_v = nn.Linear(d_model, d_model, bias=False)\n# Separate projection for relative-position embeddings\nW_r = nn.Linear(d_model, d_model, bias=False)\n# Two global biases, one per head\nu = nn.Parameter(torch.zeros(heads, d_head))\nv = nn.Parameter(torch.zeros(heads, d_head))\nnn.init.normal_(u, std=0.02); nn.init.normal_(v, std=0.02)\n\n# --- Sinusoidal relative-position embeddings for offsets 0..seq-1 ---\npos = torch.arange(seq - 1, -1, -1, dtype=torch.float32)  # [seq]\ninv_freq = 1.0 / (10000.0 ** (torch.arange(0, d_model, 2).float() / d_model))\nsinu = torch.einsum('i,j->ij', pos, inv_freq)\nR = torch.cat([sinu.sin(), sinu.cos()], dim=-1)           # [seq, d_model]\n\n# --- Inputs ---\nx = torch.randn(batch, seq, d_model)\nq = W_q(x).view(batch, seq, heads, d_head)\nk = W_k(x).view(batch, seq, heads, d_head)\nvv = W_v(x).view(batch, seq, heads, d_head)\nr = W_r(R).view(seq, heads, d_head)\n\n# (a) content-content:  (q + u) . k\nac = torch.einsum('bihd,bjhd->bhij', q + u, k)\n# (b) content-position: (q + v) . r   -> will be left-shifted\nbd = torch.einsum('bihd,jhd->bhij', q + v, r)\n\n# Transformer-XL left-shift: make column j mean 'query i attends to offset j'\ndef rel_shift(x):\n    B, H, I, J = x.shape\n    zero = x.new_zeros(B, H, I, 1)\n    x = torch.cat([zero, x], dim=-1)                   # [B, H, I, J+1]\n    x = x.view(B, H, J + 1, I)\n    x = x[:, :, 1:].view(B, H, I, J)\n    return x\n\nbd = rel_shift(bd)\n\nscores = (ac + bd) / math.sqrt(d_head)\nattn = F.softmax(scores, dim=-1)\nout = torch.einsum('bhij,bjhd->bihd', attn, vv).reshape(batch, seq, d_model)\n\nprint('content term shape  :', ac.shape)\nprint('relative term shape :', bd.shape)\nprint('attention row 0     :', attn[0, 0, 0].tolist())\nprint('output shape        :', out.shape)\n",
+  "annotations": [
+    {
+      "line_range": [1, 7],
+      "title": "Dimensions",
+      "explanation": "Small configuration to keep the shift logic legible. Two heads are enough to show that u, v are per-head parameters rather than global scalars."
+    },
+    {
+      "line_range": [9, 18],
+      "title": "Projections and global biases",
+      "explanation": "Relative attention introduces W_r (projects the relative-position basis) plus two per-head biases u, v that stand in for 'what does a query at any position look like?'. They are learned parameters, not derived from the input."
+    },
+    {
+      "line_range": [20, 24],
+      "title": "Relative sinusoidal basis R",
+      "explanation": "R is a [seq, d_model] table of sin/cos features whose rows correspond to offsets (seq-1, seq-2, ..., 0). Using a fixed sinusoidal basis rather than learned absolute positions lets the model extrapolate to longer contexts."
+    },
+    {
+      "line_range": [26, 31],
+      "title": "Content and position views of Q, K, V, R",
+      "explanation": "Standard Q/K/V projections, plus W_r applied to the relative basis. Splitting into heads here instead of after means we can use einsum cleanly below."
+    },
+    {
+      "line_range": [33, 36],
+      "title": "The two score terms (Transformer-XL decomposition)",
+      "explanation": "Term (a) is the familiar content-content dot product with a learnable content bias u. Term (b) is the content-position dot product with a learnable position bias v - this is where distance information enters the attention logits."
+    },
+    {
+      "line_range": [38, 46],
+      "title": "Left-shift trick",
+      "explanation": "The raw bd[:, :, i, j] uses the wrong relative offset for each (i, j). Prepending a zero column, reshaping, and slicing off the first row produces the correct alignment in O(seq^2) with no gather - this is the entire reason Transformer-XL's attention is as fast as absolute attention."
+    },
+    {
+      "line_range": [48, 52],
+      "title": "Final attention",
+      "explanation": "Sum the aligned terms, scale by sqrt(d_head), softmax, and combine with V. The softmax no longer depends on absolute position - only on content and relative offsets, which is exactly the Transformer-XL invariant."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

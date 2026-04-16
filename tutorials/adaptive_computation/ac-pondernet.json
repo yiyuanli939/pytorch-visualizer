@@ -1,0 +1,76 @@
+{
+  "slug": "ac-pondernet",
+  "title": "PonderNet: Learned Halting for Recurrent Computation",
+  "description": "Unroll a step cell for a few iterations and learn a per-step halting probability; expected loss mixes across steps.",
+  "track": "adaptive_computation",
+  "tags": ["adaptive-computation", "halting", "pondernet", "recurrent"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/adaptive_computation/ponder_net/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/adaptive_computation/ponder_net/__init__.py",
+    "paper_title": "PonderNet: Learning to Ponder",
+    "paper_url": "https://arxiv.org/abs/2107.05407"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "advanced",
+  "prerequisites": [],
+  "key_concepts": [
+    "At each step the network predicts lambda_n — the probability of halting now given it hasn't halted yet",
+    "The unconditional halt probability p_n = lambda_n * prod_{k<n}(1 - lambda_k) (a geometric cascade)",
+    "Training loss is the expectation sum_n p_n * L(y_n, target) — each step supplies its own prediction and its own weight",
+    "A KL term toward a geometric prior regularizes the expected number of steps"
+  ],
+  "learning_objectives": [
+    "Maintain the 'not-yet-halted' probability across steps",
+    "Compute per-step halt probs p_n and verify they form a distribution",
+    "Combine per-step predictions into an expected loss"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nbatch, in_dim, hidden, max_steps = 2, 4, 8, 3\n\n# Recurrent step cell — a GRU-like update applied repeatedly on the SAME input\nstep_cell = nn.GRUCell(in_dim, hidden)\n\n# Two heads read off the hidden state:\n#   lambda_head: scalar halting logit per example\n#   y_head: the prediction at this step\nlambda_head = nn.Linear(hidden, 1)\ny_head = nn.Linear(hidden, 1)\n\nx = torch.randn(batch, in_dim)\ntarget = torch.randn(batch, 1)\nh = torch.zeros(batch, hidden)\n\nnot_halted = torch.ones(batch)   # prob of still running at step n (initially 1)\nexpected_loss = torch.zeros(batch)\np_list, y_list = [], []\n\nfor n in range(1, max_steps + 1):\n    # One ponder step: refine hidden using the same input x\n    h = step_cell(x, h)\n    y_n = y_head(h)\n\n    # lambda_n in (0, 1) — forced to 1 at the final step so we always halt\n    lam_n = torch.sigmoid(lambda_head(h)).squeeze(-1)\n    if n == max_steps:\n        lam_n = torch.ones_like(lam_n)\n\n    # Unconditional halt probability at step n\n    p_n = not_halted * lam_n\n    not_halted = not_halted * (1.0 - lam_n)\n\n    # Accumulate E[L] = sum_n p_n * L(y_n, target)\n    step_loss = F.mse_loss(y_n, target, reduction='none').squeeze(-1)\n    expected_loss = expected_loss + p_n * step_loss\n\n    p_list.append(p_n)\n    y_list.append(y_n)\n\n# Stack per-step halt probs: should sum to 1 across steps\np = torch.stack(p_list, dim=1)   # [batch, max_steps]\ntotal = p.sum(dim=1)             # ~ [1, 1]\n\nloss = expected_loss.mean()\n",
+  "annotations": [
+    {
+      "line_range": [1, 5],
+      "title": "Setup",
+      "explanation": "Two examples, 4-dim input, 8-dim hidden, at most 3 ponder steps. The network sees x only once but is allowed to 'think' up to 3 times before committing."
+    },
+    {
+      "line_range": [7, 14],
+      "title": "Step cell + two heads",
+      "explanation": "The same GRUCell is reused each step (this is what 'pondering' means). From the hidden state we produce both a prediction y_n and a halting logit lambda_n."
+    },
+    {
+      "line_range": [16, 22],
+      "title": "State trackers",
+      "explanation": "not_halted[b] is the probability that example b hasn't halted before step n. Starting at 1, it gets multiplied by (1 - lambda_k) after every step. expected_loss accumulates the sum E[L]."
+    },
+    {
+      "line_range": [24, 27],
+      "title": "Ponder step",
+      "explanation": "Apply the cell, refine h, and read off the step-n prediction y_n. Later steps see a more processed hidden state but the same x."
+    },
+    {
+      "line_range": [29, 32],
+      "title": "Halting probability (with forced last-step halt)",
+      "explanation": "lambda_n is the conditional probability of halting now given we haven't yet. We force lambda = 1 on the final step so the distribution is proper (max_steps is just a compute budget)."
+    },
+    {
+      "line_range": [34, 36],
+      "title": "Unconditional halt prob p_n",
+      "explanation": "p_n = not_halted * lambda_n. This is a geometric-style cascade: the chance of surviving past steps 1..n-1 and then halting at n. After this line, not_halted is updated for the next iteration."
+    },
+    {
+      "line_range": [38, 40],
+      "title": "Expected loss across steps",
+      "explanation": "Each step's prediction is weighted by its halt probability. Unlike ACT, nothing is thresholded or marginalized with surrogate gradients — gradients flow through lambda naturally because p_n appears as a scalar weight."
+    },
+    {
+      "line_range": [45, 48],
+      "title": "Sanity check",
+      "explanation": "Because of the forced halt at max_steps, sum_n p_n equals 1 per example — the halting probs form a valid distribution over stopping times. In practice you'd add a KL term toward Geom(lambda_prior) to nudge early halting."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

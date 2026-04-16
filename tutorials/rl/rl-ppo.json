@@ -1,0 +1,76 @@
+{
+  "slug": "rl-ppo",
+  "title": "Proximal Policy Optimization (PPO)",
+  "description": "PPO's clipped surrogate objective trained on synthetic advantages computed via Generalized Advantage Estimation.",
+  "track": "rl",
+  "tags": ["reinforcement-learning", "policy-gradient", "actor-critic", "ppo"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/rl/ppo/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/rl/ppo/__init__.py",
+    "paper_title": "Proximal Policy Optimization Algorithms",
+    "paper_url": "https://arxiv.org/abs/1707.06347"
+  },
+  "estimated_minutes": 12,
+  "difficulty": "advanced",
+  "prerequisites": ["rl-dqn"],
+  "key_concepts": [
+    "PPO optimizes E[ min(ratio * A, clip(ratio, 1-eps, 1+eps) * A) ] where ratio = pi_new / pi_old",
+    "The clip removes incentive to move the policy far from pi_old per update, so the same batch can be re-used for several epochs",
+    "GAE blends one-step TD error with Monte-Carlo return using lambda: A_t = sum (gamma*lambda)^k delta_{t+k}",
+    "Total loss combines policy surrogate, a value-function MSE, and an entropy bonus for exploration"
+  ],
+  "learning_objectives": [
+    "Compute the probability ratio between the new and old policies",
+    "Apply the clip operator to the surrogate objective",
+    "Compute GAE advantages and TD returns from a rollout of rewards and values"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nT, state_dim, n_actions = 3, 4, 3      # rollout of length 3\ngamma, lam, clip_eps = 0.99, 0.95, 0.2\n\n# Actor-critic: shared trunk, two heads\nclass AC(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.trunk = nn.Sequential(nn.Linear(state_dim, 16), nn.Tanh())\n        self.pi = nn.Linear(16, n_actions)\n        self.v  = nn.Linear(16, 1)\n    def forward(self, s):\n        h = self.trunk(s)\n        return self.pi(h), self.v(h).squeeze(-1)\n\nnet = AC()\n\n# A fake rollout of T steps, collected by pi_old\nstates  = torch.randn(T, state_dim)\nactions = torch.randint(0, n_actions, (T,))\nrewards = torch.randn(T)\nvalues  = torch.randn(T + 1)  # bootstrap value for step T\nlogp_old = torch.randn(T).detach()  # log pi_old(a|s) stored at rollout time\n\n# --- GAE advantages --------------------------------------------------\nadv = torch.zeros(T)\ngae = 0.0\nfor t in reversed(range(T)):\n    delta = rewards[t] + gamma * values[t + 1] - values[t]\n    gae = delta + gamma * lam * gae\n    adv[t] = gae\nreturns = adv + values[:T]               # V-targets for the critic\nadv = (adv - adv.mean()) / (adv.std() + 1e-8)\n\n# --- PPO update ------------------------------------------------------\nlogits, v_pred = net(states)\ndist = torch.distributions.Categorical(logits=logits)\nlogp = dist.log_prob(actions)\n\nratio = (logp - logp_old).exp()           # pi_new / pi_old\nsurr1 = ratio * adv\nsurr2 = torch.clamp(ratio, 1 - clip_eps, 1 + clip_eps) * adv\npolicy_loss = -torch.min(surr1, surr2).mean()\n\nvalue_loss = F.mse_loss(v_pred, returns)\nentropy = dist.entropy().mean()\nloss = policy_loss + 0.5 * value_loss - 0.01 * entropy\n\nopt = torch.optim.Adam(net.parameters(), lr=3e-4)\nopt.zero_grad(); loss.backward(); opt.step()\nprint('policy', policy_loss.item(), 'value', value_loss.item(), 'H', entropy.item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 8],
+      "title": "Setup",
+      "explanation": "Rollout length T=3, 4-dim state, 3 discrete actions. clip_eps = 0.2 is the standard PPO bound: the new policy may not deviate more than \u00b120% in likelihood from the old one per sample."
+    },
+    {
+      "line_range": [10, 20],
+      "title": "Actor-critic network",
+      "explanation": "A shared Tanh trunk with a categorical policy head (logits) and a scalar value head. Shared features are the usual choice for small PPO problems; for vision-based PPO the heads often get their own conv stacks."
+    },
+    {
+      "line_range": [22, 27],
+      "title": "Frozen rollout from pi_old",
+      "explanation": "PPO is off-policy within one update epoch: we collect a batch with pi_old, then optimize pi_new several times on that same batch. logp_old is detached so its values are fixed while pi changes."
+    },
+    {
+      "line_range": [29, 37],
+      "title": "Generalized Advantage Estimation",
+      "explanation": "Iterate backwards over the rollout. delta_t = r_t + gamma V(s_{t+1}) - V(s_t) is the one-step TD error; GAE geometrically discounts future deltas with gamma*lambda. lambda=0 recovers one-step TD, lambda=1 gives Monte-Carlo. Normalizing advantages stabilizes gradients."
+    },
+    {
+      "line_range": [39, 42],
+      "title": "New-policy log-probs",
+      "explanation": "Re-evaluate log pi_new(a|s) for the stored actions using the current network. The Categorical distribution gives both log_prob and entropy."
+    },
+    {
+      "line_range": [44, 47],
+      "title": "Clipped surrogate objective",
+      "explanation": "ratio = pi_new / pi_old. surr1 is the unclipped policy-gradient term; surr2 clips ratio into [1-eps, 1+eps]. The min() makes the bound pessimistic: we only get the clipped (smaller) improvement, but we keep the worse (larger-magnitude) penalty. This prevents too-large steps."
+    },
+    {
+      "line_range": [49, 51],
+      "title": "Critic loss and entropy bonus",
+      "explanation": "The value head is regressed onto the GAE returns with MSE. A small entropy bonus (negative coefficient on entropy loss) keeps the policy stochastic and discourages premature collapse to a deterministic action."
+    },
+    {
+      "line_range": [53, 55],
+      "title": "One PPO step",
+      "explanation": "In practice PPO runs 3\u201310 epochs over this rollout, each time recomputing ratio with the updated policy. The clipping guarantees the KL divergence stays small even across many epochs."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

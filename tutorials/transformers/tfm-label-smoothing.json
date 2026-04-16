@@ -1,0 +1,71 @@
+{
+  "slug": "tfm-label-smoothing",
+  "title": "Label Smoothing Loss",
+  "description": "Replace one-hot targets with a mixture of the correct label and a uniform distribution to regularise training.",
+  "track": "transformers",
+  "tags": ["loss", "regularization", "transformer"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/label_smoothing_loss.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/label_smoothing_loss.py",
+    "paper_title": "Rethinking the Inception Architecture for Computer Vision (label smoothing section)",
+    "paper_url": "https://arxiv.org/abs/1512.00567"
+  },
+  "estimated_minutes": 6,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Target distribution q(k) = 1-eps for the true class and eps/(K-1) for others",
+    "KL(q || p) penalises over-confident predictions",
+    "Label smoothing acts as a calibration / regularisation trick, not a new architecture",
+    "Padding positions are masked so they do not contribute to the loss"
+  ],
+  "learning_objectives": [
+    "Build the smoothed target distribution from integer labels",
+    "Compute the smoothed cross-entropy via KLDivLoss on log-softmax inputs",
+    "Verify that at eps=0 it reduces to standard negative log-likelihood"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass LabelSmoothingLoss(nn.Module):\n    def __init__(self, num_classes, smoothing=0.1, pad_idx=-1):\n        super().__init__()\n        assert 0.0 <= smoothing < 1.0\n        self.num_classes = num_classes\n        self.smoothing = smoothing\n        self.confidence = 1.0 - smoothing\n        self.pad_idx = pad_idx\n        self.kldiv = nn.KLDivLoss(reduction='none')\n\n    def forward(self, logits, target):\n        # logits: [N, K]   target: [N]\n        log_p = F.log_softmax(logits, dim=-1)\n\n        # Build smoothed target distribution q.\n        # Clamp indices so scatter_ doesn't see pad_idx (padded rows are masked out below).\n        safe_target = target.clamp(min=0).unsqueeze(1)\n        with torch.no_grad():\n            q = torch.full_like(log_p, self.smoothing / (self.num_classes - 1))\n            q.scatter_(1, safe_target, self.confidence)\n\n        # Mask out padding positions.\n        mask = (target != self.pad_idx).float().unsqueeze(1)\n        loss = self.kldiv(log_p, q) * mask\n        return loss.sum() / mask.sum()\n\nN, K = 12, 8\ntorch.manual_seed(0)\nlogits = torch.randn(N, K)\ntarget = torch.randint(0, K, (N,))\ntarget[-2:] = -1   # pretend these are padding\n\nsmooth = LabelSmoothingLoss(K, smoothing=0.1, pad_idx=-1)\nhard = LabelSmoothingLoss(K, smoothing=0.0, pad_idx=-1)\n\nprint('smoothed loss', smooth(logits, target).item())\nprint('hard   loss', hard(logits, target).item())\n\n# At eps=0 the smoothed loss equals standard cross-entropy over non-padded tokens.\nmask = (target != -1)\nref = F.cross_entropy(logits[mask], target[mask], reduction='mean')\nprint('F.cross_entropy ', ref.item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Imports",
+      "explanation": "nn.KLDivLoss expects log-probabilities for the prediction and regular probabilities for the target. That matches exactly how we will construct q below."
+    },
+    {
+      "line_range": [5, 14],
+      "title": "Module state",
+      "explanation": "confidence = 1 - smoothing will sit on the true class; the remaining smoothing mass is spread over the other K-1 classes. pad_idx lets us later ignore positions that should not contribute to the loss (e.g. <pad> tokens in batched translation)."
+    },
+    {
+      "line_range": [15, 18],
+      "title": "Log-softmax the predictions",
+      "explanation": "KLDivLoss's input argument is log p. Using log_softmax keeps it numerically stable (no explicit exp / sum)."
+    },
+    {
+      "line_range": [19, 25],
+      "title": "Construct the smoothed target q",
+      "explanation": "Start with every slot at smoothing/(K-1), then overwrite the true-class slot with confidence. We clamp pad_idx (-1) before scatter so it doesn't index out of bounds; the padded rows are zeroed out by the mask below regardless. This q is a valid probability distribution summing to 1 in each row, which is what KLDivLoss expects."
+    },
+    {
+      "line_range": [26, 29],
+      "title": "Pad masking and reduction",
+      "explanation": "We zero out padded rows, sum over all active (position, class) cells, and divide by the number of active rows to get a per-token mean loss. Pad tokens do not leak gradient."
+    },
+    {
+      "line_range": [29, 37],
+      "title": "Sanity check with real targets",
+      "explanation": "Same logits, two losses. With smoothing=0 the loss should (up to numerical precision) match F.cross_entropy on the unpadded positions, proving our implementation is consistent with the standard baseline."
+    },
+    {
+      "line_range": [39, 44],
+      "title": "Equivalence at eps=0",
+      "explanation": "Label smoothing is a strict generalisation: eps=0 recovers plain NLL. Positive eps then trades a tiny bit of train-set accuracy for calibration and better translation BLEU in the original transformer paper."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

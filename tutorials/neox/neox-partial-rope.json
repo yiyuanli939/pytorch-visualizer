@@ -1,0 +1,71 @@
+{
+  "slug": "neox-partial-rope",
+  "title": "GPT-NeoX Partial Rotary Position Embedding",
+  "description": "Apply RoPE to only the first 25 percent of each attention head's features, leaving the rest as standard (positionless) dimensions.",
+  "track": "neox",
+  "tags": ["neox", "rope", "positional-encoding", "attention"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/neox/model.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/neox/model.py",
+    "paper_title": "GPT-NeoX-20B: An Open-Source Autoregressive Language Model",
+    "paper_url": "https://arxiv.org/abs/2204.06745"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-rope"],
+  "key_concepts": [
+    "rope_percentage (0.25 in NeoX) controls how many head dims get rotary embeddings",
+    "Only the first r = int(d_head * pct) features are rotated; the rest pass through unchanged",
+    "This leaves part of the head dimension as a 'position-free' channel for content-only matching",
+    "The split-then-concat pattern keeps autograd happy without any custom kernels"
+  ],
+  "learning_objectives": [
+    "Split each head's features into a rotated prefix and an untouched suffix",
+    "Apply standard RoPE to just the prefix and concatenate back",
+    "Confirm that when pct=1.0 the module reduces to full RoPE"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ndef rope_cos_sin(seq_len, d_rot):\n    half = d_rot // 2\n    i = torch.arange(half, dtype=torch.float32)\n    theta = 1.0 / (10000.0 ** (2 * i / d_rot))\n    pos = torch.arange(seq_len, dtype=torch.float32)\n    ang = pos[:, None] * theta[None, :]\n    cos = torch.cat([ang.cos(), ang.cos()], dim=-1)\n    sin = torch.cat([ang.sin(), ang.sin()], dim=-1)\n    return cos, sin\n\ndef rotate_half(x):\n    a, b = x.chunk(2, dim=-1)\n    return torch.cat([-b, a], dim=-1)\n\ndef apply_rope(x, cos, sin):\n    return x * cos + rotate_half(x) * sin\n\nclass PartialRoPE(nn.Module):\n    \"\"\"NeoX-style: rotate only the first pct * d_head dims of each head.\"\"\"\n    def __init__(self, d_head, pct=0.25):\n        super().__init__()\n        self.d_rot = int(d_head * pct)\n        # Must be even so rotate_half works.\n        assert self.d_rot % 2 == 0, 'd_rot must be even'\n\n    def forward(self, x):\n        # x: [B, heads, T, d_head]\n        T, dh = x.shape[-2], x.shape[-1]\n        if self.d_rot == 0:\n            return x\n        x_rot, x_pass = x[..., :self.d_rot], x[..., self.d_rot:]\n        cos, sin = rope_cos_sin(T, self.d_rot)\n        x_rot = apply_rope(x_rot, cos, sin)\n        return torch.cat([x_rot, x_pass], dim=-1)\n\ntorch.manual_seed(0)\nd_head = 16\npartial = PartialRoPE(d_head, pct=0.25)   # rotate 4 of 16 dims\nfull    = PartialRoPE(d_head, pct=1.0)    # full RoPE\n\nq = torch.randn(1, 2, 4, d_head)          # [B, heads, T, d_head]\nq_partial = partial(q)\nq_full    = full(q)\n\n# The tail dims are untouched by partial RoPE.\nprint('tail unchanged:', torch.allclose(q_partial[..., 4:], q[..., 4:]))\n# The head dims differ from the raw input because they were rotated.\nprint('head rotated  :', not torch.allclose(q_partial[..., :4], q[..., :4]))\n# Full RoPE (pct=1) touches every dim.\nprint('full rotated  :', not torch.allclose(q_full, q))\n\n# The rotated portion matches what pure RoPE would produce.\ncos, sin = rope_cos_sin(4, 4)\nexpected = apply_rope(q[..., :4], cos, sin)\nprint('matches pure RoPE:', torch.allclose(q_partial[..., :4], expected))\n",
+  "annotations": [
+    {
+      "line_range": [1, 12],
+      "title": "Cos/sin frequency table",
+      "explanation": "Standard RoPE machinery: per-pair frequencies theta_i = 10000^(-2i/d_rot), multiplied by each position, duplicated so the table broadcasts against the full rotated dim. Everything about this block is identical to full RoPE except d_rot is smaller than d_head."
+    },
+    {
+      "line_range": [14, 19],
+      "title": "rotate_half and apply_rope helpers",
+      "explanation": "rotate_half splits the last dim into [a, b] and returns [-b, a]; apply_rope combines this with cos/sin to implement the 2D rotation per pair without any explicit loop."
+    },
+    {
+      "line_range": [21, 27],
+      "title": "PartialRoPE init",
+      "explanation": "d_rot = floor(d_head * pct). NeoX uses pct=0.25, so on a 64-dim head only 16 dims get rotated and 48 dims stay positionless. The assert guards the rotate_half trick, which requires an even count."
+    },
+    {
+      "line_range": [29, 37],
+      "title": "Forward: slice, rotate, concat",
+      "explanation": "We slice the last dim into a rotated prefix and a pass-through suffix. Only the prefix sees the rotation. Concatenating them back preserves the original head dimension, so the surrounding attention code doesn't need to know which channels are positional."
+    },
+    {
+      "line_range": [39, 46],
+      "title": "Tiny test tensor",
+      "explanation": "A fake Q-tensor of shape [B=1, heads=2, T=4, d_head=16]. We run it through partial and full variants so we can compare."
+    },
+    {
+      "line_range": [48, 53],
+      "title": "Verify the split behavior",
+      "explanation": "Three properties worth printing: (1) tail dims are byte-identical to the input, (2) head dims are changed, (3) full-RoPE mode (pct=1) rotates every dim. If any of these fails, the partial logic is wrong."
+    },
+    {
+      "line_range": [55, 58],
+      "title": "Matches standard RoPE on the prefix",
+      "explanation": "Computing full RoPE on just the first 4 dims directly should give the same tensor as what PartialRoPE produces on that slice. This confirms we're not doing anything sneaky — just selectively applying the standard rotation."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

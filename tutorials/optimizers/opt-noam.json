@@ -1,0 +1,60 @@
+{
+  "slug": "opt-noam",
+  "title": "Noam Optimizer",
+  "description": "The Transformer-paper learning-rate schedule: linear warmup then inverse-square-root decay, scaled by 1/sqrt(d_model).",
+  "track": "optimizers",
+  "tags": ["optimizer", "noam", "transformer", "schedule"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/optimizers/noam.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/optimizers/noam.py",
+    "paper_title": "Attention Is All You Need (Noam schedule)",
+    "paper_url": "https://arxiv.org/abs/1706.03762"
+  },
+  "estimated_minutes": 6,
+  "difficulty": "intermediate",
+  "prerequisites": ["opt-adam"],
+  "key_concepts": [
+    "lr(t) = alpha * d_model^-0.5 * min(t^-0.5, t * W^-1.5)",
+    "Ramps linearly during warmup, then decays as 1/sqrt(t)",
+    "d_model^-0.5 ties the scale to the transformer hidden size"
+  ],
+  "learning_objectives": [
+    "Implement the Noam schedule in one expression",
+    "Plot the lr curve and identify the warmup peak",
+    "Apply Noam-scheduled Adam to a 2-dim toy problem"
+  ],
+  "code": "import math\nimport torch\n\ntorch.manual_seed(0)\n\nd_model = 64\nwarmup = 10\nalpha = 1.0  # base multiplier\n\ndef noam_lr(t):\n    return alpha * (d_model ** -0.5) * min(t ** -0.5, t * warmup ** -1.5)\n\n\n# Print the schedule curve\nprint('t   lr')\nfor t in [1, 2, 5, 10, 20, 50, 100]:\n    print(f'{t:3d}  {noam_lr(t):.5f}')\n\n# Tiny Adam loop driven by the Noam lr\ntheta = torch.tensor([1.0, -1.0], requires_grad=True)\nbeta1, beta2, eps = 0.9, 0.98, 1e-9  # paper's transformer betas\nm = torch.zeros_like(theta)\nv = torch.zeros_like(theta)\n\nfor t in range(1, 4):\n    loss = 0.5 * (theta ** 2).sum()\n    loss.backward()\n    g = theta.grad\n\n    m = beta1 * m + (1 - beta1) * g\n    v = beta2 * v + (1 - beta2) * g * g\n    m_hat = m / (1 - beta1 ** t)\n    v_hat = v / (1 - beta2 ** t)\n\n    lr_t = noam_lr(t)\n    with torch.no_grad():\n        theta -= lr_t * m_hat / (torch.sqrt(v_hat) + eps)\n        theta.grad.zero_()\n    print(f'step {t}: noam lr={lr_t:.5f}  theta={theta.detach().tolist()}')\n\n# Peak is at t = warmup\npeak_lr = noam_lr(warmup)\nprint(f'\\npeak lr (at t={warmup}): {peak_lr:.5f}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 11],
+      "title": "The schedule in one line",
+      "explanation": "Three pieces multiplied: alpha (a knob you tune), d_model^-0.5 (makes larger-hidden models use smaller steps), and min(t^-0.5, t * W^-1.5). The min picks the ramp while t<W and the decay after."
+    },
+    {
+      "line_range": [14, 17],
+      "title": "Look at the curve",
+      "explanation": "For warmup=10 you'll see lr grow from t=1 up to the peak at t=10, then slowly decay. This explains why transformers are so sensitive to the warmup hyperparameter — it controls exactly where the peak lands."
+    },
+    {
+      "line_range": [20, 24],
+      "title": "Adam with transformer betas",
+      "explanation": "The original Transformer paper uses beta2=0.98 and eps=1e-9 — slightly different from Adam defaults. Noam is the combo of 'Adam with these betas' + 'this schedule'."
+    },
+    {
+      "line_range": [26, 37],
+      "title": "Adam core driven by noam_lr",
+      "explanation": "Identical to plain Adam, but the learning rate changes every step. Watch theta move progressively more per step as lr ramps up during warmup."
+    },
+    {
+      "line_range": [40, 41],
+      "title": "Peak occurs at t=warmup",
+      "explanation": "At t=W both branches of the min equal W^-0.5, so that is the schedule's peak. Increasing warmup flattens and delays that peak; decreasing it makes training aggressive sooner."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

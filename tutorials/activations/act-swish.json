@@ -1,0 +1,60 @@
+{
+  "slug": "act-swish",
+  "title": "Swish / SiLU Activation",
+  "description": "A smooth, self-gated activation f(x) = x * sigmoid(beta * x) discovered by automated search; outperforms ReLU on deep nets.",
+  "track": "activations",
+  "tags": ["activation", "swish", "silu", "gated"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/activations/swish.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/activations/swish.py",
+    "paper_title": "Searching for Activation Functions",
+    "paper_url": "https://arxiv.org/abs/1710.05941"
+  },
+  "estimated_minutes": 5,
+  "difficulty": "beginner",
+  "prerequisites": [],
+  "key_concepts": [
+    "f(x) = x * sigmoid(beta * x) — the sigmoid acts as a soft gate on the identity",
+    "Small non-monotonic dip near x = -1 lets some negative gradient through, unlike ReLU",
+    "beta -> 0 reduces to a linear function; beta -> inf reduces to ReLU"
+  ],
+  "learning_objectives": [
+    "Implement Swish in one line of PyTorch",
+    "Print f(x) over a range and read off its key shape features",
+    "Compare against ReLU to see where their outputs differ"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\n\nclass Swish(nn.Module):\n    def __init__(self, beta=1.0):\n        super().__init__()\n        self.beta = beta\n\n    def forward(self, x):\n        return x * torch.sigmoid(self.beta * x)\n\n\nswish = Swish(beta=1.0)\n\n# Sweep x over a small range and print f(x)\nxs = torch.linspace(-4.0, 4.0, steps=17)\nys = swish(xs)\nprint('x -> swish(x)')\nfor xi, yi in zip(xs.tolist(), ys.tolist()):\n    print(f'{xi:+.2f} -> {yi:+.4f}')\n\n# Compare against ReLU at the same points\nrelu = xs.clamp(min=0.0)\nprint('\\nx     swish    relu    diff')\nfor xi, si, ri in zip(xs.tolist(), ys.tolist(), relu.tolist()):\n    print(f'{xi:+.2f}  {si:+.4f}  {ri:+.4f}  {si-ri:+.4f}')\n\n# The famous non-monotone minimum sits near x = -1.28, value ~ -0.278\nx_grid = torch.linspace(-3.0, 0.0, steps=301)\nmin_idx = swish(x_grid).argmin()\nprint(f'\\nargmin on [-3, 0]: x={x_grid[min_idx].item():.3f}, f(x)={swish(x_grid)[min_idx].item():.4f}')\n\n# beta -> infinity recovers ReLU-like behavior; beta -> 0 recovers identity/2\nfor b in [0.01, 1.0, 10.0]:\n    y = (2.0 * torch.tensor([2.0])) * torch.sigmoid(b * torch.tensor([2.0])) / 2.0  # just shows scaling\n    print(f'beta={b}: swish(2.0)={2.0 * torch.sigmoid(b * torch.tensor(2.0)).item():.4f}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 12],
+      "title": "The whole function",
+      "explanation": "x * sigmoid(beta*x). That's it. When beta=1 this is what PyTorch calls SiLU; the paper discovered it by searching unary/binary activation primitives with an RL controller."
+    },
+    {
+      "line_range": [14, 22],
+      "title": "Print f(x) over a range",
+      "explanation": "A simple table of inputs and outputs. Notice: for large positive x the output approaches x (the gate is ~1), for large negative x it approaches 0 (gate ~0). Near x=0 the slope is 1/2."
+    },
+    {
+      "line_range": [24, 28],
+      "title": "Compare against ReLU",
+      "explanation": "For x > 0 Swish lags ReLU slightly because the gate is less than 1. For x < 0 Swish produces small non-zero outputs — this is why it is said to 'leak' information, similar in spirit to LeakyReLU but smooth."
+    },
+    {
+      "line_range": [30, 33],
+      "title": "Non-monotonic dip",
+      "explanation": "Unlike ReLU, Swish is NOT monotonic. It has a minimum around x ~= -1.28 with value ~= -0.278. This small negative region is part of why it trains deep nets better — it lets negative activations flow with shaped gradient."
+    },
+    {
+      "line_range": [35, 39],
+      "title": "Temperature parameter beta",
+      "explanation": "At beta=0.01 the sigmoid is nearly 0.5 everywhere so swish(x) ~= x/2 (linear). At beta=10 the sigmoid sharpens toward a step, so swish(x) ~= max(0, x) (ReLU). Beta interpolates smoothly between identity and ReLU."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,66 @@
+{
+  "slug": "gan-cyclegan",
+  "title": "CycleGAN — Unpaired Image Translation",
+  "description": "Two generators and two discriminators trained with an adversarial loss plus a cycle-consistency loss that enforces F(G(x)) ~= x.",
+  "track": "gan",
+  "tags": ["gan", "image-translation", "cycle-consistency", "unpaired"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/gan/cycle_gan/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/gan/cycle_gan/__init__.py",
+    "paper_title": "Unpaired Image-to-Image Translation using Cycle-Consistent Adversarial Networks",
+    "paper_url": "https://arxiv.org/abs/1703.10593"
+  },
+  "estimated_minutes": 9,
+  "difficulty": "intermediate",
+  "prerequisites": ["gan-original"],
+  "key_concepts": [
+    "Two generators: G: X->Y and F: Y->X",
+    "Two discriminators: D_X and D_Y patrol their own domain",
+    "Cycle consistency: F(G(x)) ~= x and G(F(y)) ~= y (L1 loss)",
+    "No paired data required — only two unaligned sets of images"
+  ],
+  "learning_objectives": [
+    "Build G, F, D_X, D_Y as tiny nets",
+    "Compute the adversarial + cycle loss",
+    "Confirm cycle loss penalizes round-trip reconstruction error"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F_\n\ntorch.manual_seed(0)\nbatch = 2\ndim = 6  # 'image' represented as a 6-dim feature for brevity\nlam_cycle = 10.0\n\n# Domain X and domain Y generators (both dim -> dim)\nG = nn.Sequential(nn.Linear(dim, 16), nn.ReLU(), nn.Linear(16, dim))  # X -> Y\nF = nn.Sequential(nn.Linear(dim, 16), nn.ReLU(), nn.Linear(16, dim))  # Y -> X\n\n# Per-domain discriminators (dim -> 1 logit)\nDX = nn.Sequential(nn.Linear(dim, 16), nn.LeakyReLU(0.2), nn.Linear(16, 1))\nDY = nn.Sequential(nn.Linear(dim, 16), nn.LeakyReLU(0.2), nn.Linear(16, 1))\n\n# Two *unpaired* mini-batches — different distributions in each domain.\nx = torch.randn(batch, dim) - 1.0  # domain X: mean -1\ny = torch.randn(batch, dim) + 1.0  # domain Y: mean +1\n\n# ----- Generator forward passes -----\nfake_y = G(x)         # X -> Y\nrec_x  = F(fake_y)    # Y -> X  (should recover x)\nfake_x = F(y)         # Y -> X\nrec_y  = G(fake_x)    # X -> Y  (should recover y)\n\n# ----- Generator losses -----\n# 1. Adversarial: fool each target-domain discriminator (LSGAN-style MSE = CycleGAN paper's choice)\nadv_G = F_.mse_loss(DY(fake_y), torch.ones(batch, 1))\nadv_F = F_.mse_loss(DX(fake_x), torch.ones(batch, 1))\n# 2. Cycle consistency: F(G(x)) ~= x, G(F(y)) ~= y\ncycle = F_.l1_loss(rec_x, x) + F_.l1_loss(rec_y, y)\nloss_gen = adv_G + adv_F + lam_cycle * cycle\n\n# ----- Discriminator losses -----\nloss_DX = 0.5 * (F_.mse_loss(DX(x), torch.ones(batch, 1)) +\n                 F_.mse_loss(DX(fake_x.detach()), torch.zeros(batch, 1)))\nloss_DY = 0.5 * (F_.mse_loss(DY(y), torch.ones(batch, 1)) +\n                 F_.mse_loss(DY(fake_y.detach()), torch.zeros(batch, 1)))\n\nprint('gen:', loss_gen.item(), 'DX:', loss_DX.item(), 'DY:', loss_DY.item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 8],
+      "title": "Four networks, one hyperparameter that matters",
+      "explanation": "lam_cycle=10 is from the paper. The cycle loss carries ~10x the weight of the adversarial loss, because without it the generators could learn any permutation of targets that fools the discriminators."
+    },
+    {
+      "line_range": [10, 15],
+      "title": "Two generators, two discriminators",
+      "explanation": "G: X->Y, F: Y->X, D_X judges 'is this a real X?', D_Y judges 'is this a real Y?'. Four networks is the fixed cost of bidirectional unpaired translation."
+    },
+    {
+      "line_range": [18, 20],
+      "title": "Unpaired data",
+      "explanation": "Crucially x and y are NOT aligned — they're samples from two different distributions with no correspondence. This is what makes CycleGAN applicable to problems like horses<->zebras where paired training data is impossible to collect."
+    },
+    {
+      "line_range": [22, 26],
+      "title": "Round trips",
+      "explanation": "rec_x = F(G(x)) takes x to domain Y and back. rec_y = G(F(y)) is the mirror. The cycle loss will penalize the distance between originals and their reconstructions — forcing G and F to preserve enough content to invert each other."
+    },
+    {
+      "line_range": [28, 34],
+      "title": "Adversarial + cycle",
+      "explanation": "The CycleGAN paper uses LSGAN (MSE loss) not BCE for stability. The adversarial term says 'fakes should be indistinguishable from the target domain'; the cycle term says 'don't hallucinate new content — stay invertible'. Without cycle the generators collapse to mode-covering but content-destroying maps."
+    },
+    {
+      "line_range": [36, 40],
+      "title": "Each discriminator sees its own domain",
+      "explanation": "D_X never sees domain-Y images; D_Y never sees domain-X images. Each is just a standard LSGAN discriminator on its native domain. detach() on fakes prevents D gradients from reaching G and F."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

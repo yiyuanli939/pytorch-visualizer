@@ -1,0 +1,76 @@
+{
+  "slug": "diff-latent",
+  "title": "Latent Diffusion (Stable Diffusion core)",
+  "description": "Perform diffusion not on pixels but on a compressed VAE latent, and condition the denoiser on text via cross-attention.",
+  "track": "diffusion",
+  "tags": ["diffusion", "latent-diffusion", "stable-diffusion", "cross-attention"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/diffusion/stable_diffusion/latent_diffusion.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/diffusion/stable_diffusion/latent_diffusion.py",
+    "paper_title": "High-Resolution Image Synthesis with Latent Diffusion Models",
+    "paper_url": "https://arxiv.org/abs/2112.10752"
+  },
+  "estimated_minutes": 11,
+  "difficulty": "advanced",
+  "prerequisites": ["diff-ddpm"],
+  "key_concepts": [
+    "VAE encoder compresses an image to a low-resolution latent (e.g. 8x downsampled)",
+    "Diffusion runs in latent space — orders of magnitude cheaper than pixel space",
+    "Text encoder (CLIP) produces token embeddings used as the key/value for cross-attention",
+    "Latent is decoded back to pixels only at the end"
+  ],
+  "learning_objectives": [
+    "See how encode -> diffuse -> decode composes three modules",
+    "Implement cross-attention between image latents and text tokens",
+    "Confirm the denoiser receives both z_t and a conditioning sequence"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nbatch = 2\nimg_ch = 3; img_hw = 16           # 16x16 RGB toy images\nlat_ch = 4; lat_hw = 4             # 4x downsample -> 4x4 latent\nd_ctx  = 8                         # text embedding dim\nn_tokens = 5                       # e.g. 5 text tokens\n\n# ----- 1. VAE encoder/decoder (tiny) -----\nenc = nn.Conv2d(img_ch, lat_ch, kernel_size=4, stride=4)   # 16 -> 4\ndec = nn.ConvTranspose2d(lat_ch, img_ch, kernel_size=4, stride=4)\n\n# ----- 2. Text encoder stand-in: maps token ids to [B, n_tokens, d_ctx] -----\ntext_embed = nn.Embedding(100, d_ctx)\n\n# ----- 3. Cross-attention layer: image latent Q attends to text K/V -----\nclass CrossAttn(nn.Module):\n    def __init__(self, d_img, d_ctx):\n        super().__init__()\n        self.to_q = nn.Linear(d_img, d_img)\n        self.to_k = nn.Linear(d_ctx, d_img)\n        self.to_v = nn.Linear(d_ctx, d_img)\n    def forward(self, z_tokens, ctx):\n        # z_tokens: [B, N_img, d_img];  ctx: [B, N_txt, d_ctx]\n        q, k, v = self.to_q(z_tokens), self.to_k(ctx), self.to_v(ctx)\n        attn = (q @ k.transpose(-2, -1)) / (q.shape[-1] ** 0.5)\n        return attn.softmax(-1) @ v\n\nxattn = CrossAttn(lat_ch, d_ctx)\n\n# ----- Pipeline -----\nx      = torch.randn(batch, img_ch, img_hw, img_hw)\ntokens = torch.randint(0, 100, (batch, n_tokens))\nctx    = text_embed(tokens)                              # [B, 5, d_ctx]\n\n# (a) encode image to latent\nz = enc(x)                                                # [B, 4, 4, 4]\nprint('latent shape:', tuple(z.shape))\n\n# (b) diffuse in latent space: add noise at a random t\nt = torch.randint(0, 100, (batch,))\nnoise = torch.randn_like(z)\na_bar = 0.5                                               # mock alpha_bar\nz_t = (a_bar ** 0.5) * z + ((1 - a_bar) ** 0.5) * noise\n\n# (c) denoiser step: flatten latent HxW into tokens, cross-attend to text\nB, C, H, W = z_t.shape\nz_tokens = z_t.permute(0, 2, 3, 1).reshape(B, H * W, C)   # [B, 16, 4]\nz_cond = xattn(z_tokens, ctx) + z_tokens                  # residual\neps_hat = z_cond.reshape(B, H, W, C).permute(0, 3, 1, 2)  # back to [B, C, H, W]\n\n# (d) if this were inference, we'd iteratively denoise z_t, then decode\nimg_out = dec(z_t)                                         # [B, 3, 16, 16]\nprint('decoded shape:', tuple(img_out.shape))\n",
+  "annotations": [
+    {
+      "line_range": [1, 10],
+      "title": "Why latent diffusion exists",
+      "explanation": "Pixel-space diffusion on 512x512 images is enormously expensive. A VAE first compresses to an 8x-downsampled latent (here 4x for the demo). Diffusion in that latent space costs ~64x less FLOPs while retaining most perceptual detail after decoding."
+    },
+    {
+      "line_range": [12, 14],
+      "title": "VAE as a frozen module",
+      "explanation": "In Stable Diffusion the VAE is pretrained separately and then FROZEN during diffusion training. It's a perceptual-level encoder/decoder; the diffusion model never sees pixels directly."
+    },
+    {
+      "line_range": [16, 17],
+      "title": "Text encoder (CLIP in practice)",
+      "explanation": "The real model uses a pretrained CLIP text encoder that outputs [B, 77, 768]. Here we use an Embedding for illustration — the shape [B, n_tokens, d_ctx] is all the downstream code needs."
+    },
+    {
+      "line_range": [19, 31],
+      "title": "Cross-attention is where text enters",
+      "explanation": "Image latent tokens form queries Q; text tokens form keys K and values V. Each spatial location asks 'which words should I listen to?' and mixes in their embeddings. This is how the U-Net is conditioned — NOT via concatenation or FiLM."
+    },
+    {
+      "line_range": [34, 37],
+      "title": "Encode to latent",
+      "explanation": "A real image (16x16 pixels, 3 channels) becomes a 4x4 latent with 4 channels — a 12x compression. Total parameters for the noise-prediction net scale with this smaller tensor."
+    },
+    {
+      "line_range": [39, 44],
+      "title": "Diffusion in latent space",
+      "explanation": "Forward noising uses the same q_sample formula as DDPM, but applied to z (the latent) instead of x (pixels). The model learns to denoise latents; pixel fidelity is the VAE decoder's responsibility."
+    },
+    {
+      "line_range": [46, 50],
+      "title": "Denoiser uses cross-attention",
+      "explanation": "Flatten the HxW latent into a sequence of H*W tokens, cross-attend to the text sequence, reshape back. The real U-Net interleaves self-attention on image tokens and cross-attention on text tokens throughout its blocks."
+    },
+    {
+      "line_range": [52, 54],
+      "title": "Decode once at the end",
+      "explanation": "After T denoising steps in latent space, run the VAE decoder once to lift z_0 back to pixels. The expensive part (decoder forward) is thus amortized over many cheap latent-space diffusion steps."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

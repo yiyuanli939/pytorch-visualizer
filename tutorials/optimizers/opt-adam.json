@@ -1,0 +1,66 @@
+{
+  "slug": "opt-adam",
+  "title": "Adam Optimizer",
+  "description": "Per-parameter adaptive learning rates using EMA of gradients (m) and squared gradients (v), with bias correction.",
+  "track": "optimizers",
+  "tags": ["optimizer", "adam", "adaptive"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/optimizers/adam.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/optimizers/adam.py",
+    "paper_title": "Adam: A Method for Stochastic Optimization",
+    "paper_url": "https://arxiv.org/abs/1412.6980"
+  },
+  "estimated_minutes": 8,
+  "difficulty": "intermediate",
+  "prerequisites": [],
+  "key_concepts": [
+    "m_t = beta1*m_{t-1} + (1-beta1)*g   — momentum over gradients",
+    "v_t = beta2*v_{t-1} + (1-beta2)*g^2 — momentum over squared gradients",
+    "Bias-correct both (divide by 1-beta^t) so early-step estimates aren't biased toward zero",
+    "Update: theta -= lr * m_hat / (sqrt(v_hat) + eps)"
+  ],
+  "learning_objectives": [
+    "Implement Adam's update rule in a dozen lines of PyTorch",
+    "Watch m, v, and the parameter evolve across a few manual steps",
+    "Understand why bias correction matters at t = 1, 2"
+  ],
+  "code": "import torch\n\ntorch.manual_seed(0)\n\n# A tiny 'model': a single 3-dim parameter vector\ntheta = torch.tensor([1.0, -2.0, 3.0], requires_grad=True)\n\n# Adam hyperparameters\nlr = 0.1\nbeta1, beta2, eps = 0.9, 0.999, 1e-8\n\n# State\nm = torch.zeros_like(theta)\nv = torch.zeros_like(theta)\n\n# A synthetic loss: L = 0.5 * sum(theta^2). grad = theta.\nfor t in range(1, 4):\n    loss = 0.5 * (theta ** 2).sum()\n    loss.backward()\n    g = theta.grad\n\n    # Exponential moving averages\n    m = beta1 * m + (1 - beta1) * g\n    v = beta2 * v + (1 - beta2) * g * g\n\n    # Bias correction\n    m_hat = m / (1 - beta1 ** t)\n    v_hat = v / (1 - beta2 ** t)\n\n    # Apply update in-place on theta\n    with torch.no_grad():\n        theta -= lr * m_hat / (torch.sqrt(v_hat) + eps)\n        theta.grad.zero_()\n\n    print(f'step {t}: theta={theta.detach().tolist()}')\n    print(f'         m    ={m.tolist()}')\n    print(f'         v    ={v.tolist()}')\n    print(f'         step = lr * m_hat / (sqrt(v_hat)+eps) ~= lr * sign(g) at t=1')\n",
+  "annotations": [
+    {
+      "line_range": [1, 14],
+      "title": "State: one m, one v per parameter element",
+      "explanation": "Adam keeps two buffers the same shape as theta — memory cost 2x parameter count. m starts at zero (first-moment EMA), v starts at zero (second-moment EMA)."
+    },
+    {
+      "line_range": [16, 20],
+      "title": "Compute the gradient",
+      "explanation": "Loss = 0.5 * ||theta||^2 has gradient equal to theta itself. That makes it easy to verify each step by hand: the first-step gradient is just [1, -2, 3]."
+    },
+    {
+      "line_range": [22, 24],
+      "title": "EMAs of g and g^2",
+      "explanation": "Standard momentum over gradients (m) and over squared gradients (v). At t=1 these are (1-beta1)*g and (1-beta2)*g^2 respectively — tiny, because the EMA has no history yet. Bias correction fixes that."
+    },
+    {
+      "line_range": [26, 28],
+      "title": "Bias correction",
+      "explanation": "Without dividing by (1 - beta^t) the early-step m_hat would be ~0.1x the true gradient. With the correction, m_hat at t=1 is exactly g and v_hat is exactly g^2 — so the very first Adam step is approximately lr * sign(g), regardless of gradient magnitude."
+    },
+    {
+      "line_range": [30, 33],
+      "title": "Apply the update",
+      "explanation": "Divide by sqrt(v_hat) + eps so per-parameter step size is normalized by the gradient magnitude — gradient-rich directions get SMALL steps, gradient-sparse directions get normal steps. Zero the grad for the next iteration."
+    },
+    {
+      "line_range": [35, 38],
+      "title": "Inspect across 3 steps",
+      "explanation": "After step 1 each element of theta moves by ~lr * sign(theta_0) = 0.1 toward zero. Printing m and v shows them growing toward their true values. Notice how different-magnitude elements (1 vs 3) get very similar-magnitude updates — that is Adam's adaptive scaling."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

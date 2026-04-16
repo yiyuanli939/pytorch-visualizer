@@ -1,0 +1,71 @@
+{
+  "slug": "neox-parallel-block",
+  "title": "GPT-NeoX Parallel Attention + FFN Block",
+  "description": "Run attention and feedforward on the same pre-normalized input in parallel, then sum with the residual — the architectural choice that differentiates NeoX from a standard pre-LN transformer.",
+  "track": "neox",
+  "tags": ["neox", "transformer", "architecture", "parallel-residual"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/neox/model.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/neox/model.py",
+    "paper_title": "GPT-NeoX-20B: An Open-Source Autoregressive Language Model",
+    "paper_url": "https://arxiv.org/abs/2204.06745"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Standard pre-LN block is x = x + attn(ln(x)); then x = x + ffn(ln(x))",
+    "NeoX parallel block is x = x + attn(ln_a(x)) + ffn(ln_b(x)) — one residual, computed in parallel",
+    "Removing the serial dependency between attn and ffn halves the critical path for distributed latency",
+    "Both sub-layers see the same pre-normalized input, so ln_a and ln_b can be fused in practice"
+  ],
+  "learning_objectives": [
+    "Build a tiny parallel-residual block using plain PyTorch modules",
+    "Contrast the output shape and residual structure with a sequential pre-LN block",
+    "See why NeoX's form is friendlier to tensor/pipeline parallelism"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nimport math\n\nclass TinyAttention(nn.Module):\n    def __init__(self, d, h):\n        super().__init__()\n        self.h, self.dh = h, d // h\n        self.qkv = nn.Linear(d, 3 * d)\n        self.out = nn.Linear(d, d)\n\n    def forward(self, x):\n        B, T, D = x.shape\n        q, k, v = self.qkv(x).chunk(3, dim=-1)\n        def split(t): return t.view(B, T, self.h, self.dh).transpose(1, 2)\n        q, k, v = split(q), split(k), split(v)\n        att = F.softmax((q @ k.transpose(-2, -1)) / math.sqrt(self.dh), dim=-1)\n        return self.out((att @ v).transpose(1, 2).reshape(B, T, D))\n\nclass TinyFFN(nn.Module):\n    def __init__(self, d, m=4):\n        super().__init__()\n        self.w1 = nn.Linear(d, m * d)\n        self.w2 = nn.Linear(m * d, d)\n\n    def forward(self, x):\n        return self.w2(F.gelu(self.w1(x)))\n\nclass NeoXParallelBlock(nn.Module):\n    def __init__(self, d=16, h=2):\n        super().__init__()\n        self.ln_a = nn.LayerNorm(d)\n        self.ln_f = nn.LayerNorm(d)\n        self.attn = TinyAttention(d, h)\n        self.ffn  = TinyFFN(d)\n\n    def forward(self, x):\n        # Parallel: both sub-layers read x, their outputs are summed into one residual.\n        return x + self.attn(self.ln_a(x)) + self.ffn(self.ln_f(x))\n\nclass SequentialBlock(nn.Module):\n    \"\"\"Standard pre-LN transformer block for comparison.\"\"\"\n    def __init__(self, d=16, h=2):\n        super().__init__()\n        self.ln_a = nn.LayerNorm(d)\n        self.ln_f = nn.LayerNorm(d)\n        self.attn = TinyAttention(d, h)\n        self.ffn  = TinyFFN(d)\n\n    def forward(self, x):\n        x = x + self.attn(self.ln_a(x))   # attn residual\n        x = x + self.ffn(self.ln_f(x))    # ffn sees post-attn x\n        return x\n\ntorch.manual_seed(0)\nx = torch.randn(1, 4, 16)\nneox = NeoXParallelBlock(16, 2)\nseq  = SequentialBlock(16, 2)\nprint('neox out shape:', neox(x).shape)\nprint('seq  out shape:', seq(x).shape)\n\n# Parallel block can dispatch attn and ffn concurrently — critical for TP/PP.\n# Sequential block cannot: ffn's input depends on attn's output.\nneox(x).pow(2).mean().backward()\nprint('has grad on qkv:', neox.attn.qkv.weight.grad is not None)\nprint('has grad on ffn.w1:', neox.ffn.w1.weight.grad is not None)\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Imports",
+      "explanation": "Only torch, functional and math. We build attention and FFN from scratch so the parallel-vs-sequential difference is the only thing that varies between the two blocks below."
+    },
+    {
+      "line_range": [6, 19],
+      "title": "Tiny multi-head attention",
+      "explanation": "Fused QKV projection, reshape to (B, heads, T, d_head), scaled dot-product, combine. This is the standard recipe — NeoX doesn't change attention itself, only where it's placed in the block."
+    },
+    {
+      "line_range": [21, 28],
+      "title": "Tiny FFN (GELU)",
+      "explanation": "Two-layer MLP with 4x expansion and GELU. NeoX uses GELU (not SwiGLU) which keeps the module simple; the key thing to notice is it takes x as input just like attention does."
+    },
+    {
+      "line_range": [30, 40],
+      "title": "The NeoX parallel block",
+      "explanation": "Two separate LayerNorms, but both applied to the same x. The outputs of attn and ffn are summed together with the input in a single residual. Attention and FFN have no data dependency between them — they can run on different devices in parallel."
+    },
+    {
+      "line_range": [42, 54],
+      "title": "Sequential pre-LN block for contrast",
+      "explanation": "The classic GPT-2 / GPT-J style: attn runs first, its residual is folded in, then FFN runs on the updated x. FFN's input *depends* on attn's output, so the two cannot overlap on a pipeline."
+    },
+    {
+      "line_range": [56, 61],
+      "title": "Run both blocks",
+      "explanation": "Output shapes are identical (1, 4, 16); it's the compute graph shape that differs. At large scale NeoX's parallel form lets tensor-parallel ranks exchange activations only once per block instead of twice."
+    },
+    {
+      "line_range": [63, 67],
+      "title": "Gradient sanity",
+      "explanation": "One backward confirms every sub-layer is receiving gradients. In a real NeoX-20B model there are 44 such parallel blocks stacked — the compute savings per layer compound significantly at inference."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

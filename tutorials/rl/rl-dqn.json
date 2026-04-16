@@ -1,0 +1,76 @@
+{
+  "slug": "rl-dqn",
+  "title": "Deep Q-Network (DQN)",
+  "description": "The DQN TD(0) update: bootstrap a Q-network toward r + gamma * max Q_target, using a frozen target net for stability.",
+  "track": "rl",
+  "tags": ["reinforcement-learning", "value-based", "q-learning", "bootstrapping"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/rl/dqn/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/rl/dqn/__init__.py",
+    "paper_title": "Playing Atari with Deep Reinforcement Learning",
+    "paper_url": "https://arxiv.org/abs/1312.5602"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "intermediate",
+  "prerequisites": [],
+  "key_concepts": [
+    "Q(s,a) is estimated by a neural net; the Bellman optimality equation gives the training target",
+    "A frozen *target* network computes the bootstrap max Q(s', a') to decouple prediction from target and avoid divergence",
+    "Double DQN picks the argmax with the online net but evaluates with the target net, reducing overestimation bias",
+    "The loss is MSE between Q(s,a) and r + gamma * (1-done) * maxQ(s')"
+  ],
+  "learning_objectives": [
+    "Build a simple Q-network and a target-network copy",
+    "Apply the DQN / Double-DQN TD target on a synthetic transition batch",
+    "See the gradient step shrink the TD error without any real environment"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nstate_dim, n_actions = 6, 4\nbatch, gamma = 4, 0.99\n\n# Q-network: s -> Q(s, a) for every discrete action\nclass QNet(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.f = nn.Sequential(nn.Linear(state_dim, 16), nn.ReLU(), nn.Linear(16, n_actions))\n    def forward(self, s):\n        return self.f(s)\n\nonline = QNet()\ntarget = QNet()\ntarget.load_state_dict(online.state_dict())  # target starts identical, then is frozen\n\n# Synthetic one-step transitions (s, a, r, s', done)\ns  = torch.randn(batch, state_dim)\na  = torch.randint(0, n_actions, (batch,))\nr  = torch.randn(batch)\nsp = torch.randn(batch, state_dim)\ndone = torch.tensor([0., 0., 1., 0.])\n\n# Predicted Q(s, a) for the action actually taken\nq_sa = online(s).gather(1, a.unsqueeze(1)).squeeze(1)\n\n# Double-DQN target: argmax with online, value with target\nwith torch.no_grad():\n    a_star = online(sp).argmax(dim=1, keepdim=True)\n    q_next = target(sp).gather(1, a_star).squeeze(1)\n    y = r + gamma * (1.0 - done) * q_next  # TD target\n\nloss = F.mse_loss(q_sa, y)\n\nopt = torch.optim.SGD(online.parameters(), lr=1e-2)\nopt.zero_grad(); loss.backward(); opt.step()\n\n# Soft target update: theta_target <- tau*theta_online + (1-tau)*theta_target\ntau = 0.05\nwith torch.no_grad():\n    for pt, po in zip(target.parameters(), online.parameters()):\n        pt.mul_(1 - tau).add_(tau * po)\n\nprint('TD loss:', loss.item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 8],
+      "title": "Setup: tiny discrete action space",
+      "explanation": "State is a 6-dim vector, 4 discrete actions, batch of 4 transitions. Gamma = 0.99 discounts the bootstrapped future value."
+    },
+    {
+      "line_range": [10, 18],
+      "title": "Q-network and its frozen twin",
+      "explanation": "The online net is trained each step; the target net lags behind and supplies the bootstrap max Q(s'). Without this freeze the TD target chases a moving prediction, which empirically diverges."
+    },
+    {
+      "line_range": [20, 26],
+      "title": "Synthetic transition batch",
+      "explanation": "In practice these come from a replay buffer populated by the agent's interaction with the env. We fabricate them with randn so the update rule is visible without any gym dependency. `done` marks terminal states where bootstrapping must be zeroed out."
+    },
+    {
+      "line_range": [28, 29],
+      "title": "Prediction: Q(s, a) for the chosen action",
+      "explanation": "online(s) returns Q-values for all actions; gather picks out the one action that was actually taken in each transition. This is what the loss will push toward the TD target."
+    },
+    {
+      "line_range": [31, 35],
+      "title": "Double-DQN target",
+      "explanation": "The online net proposes the argmax (a_star) but the target net scores it. This decoupling is the Double-DQN fix: using the same net for both tends to over-estimate Q. no_grad because the target must not receive gradient."
+    },
+    {
+      "line_range": [37, 37],
+      "title": "TD loss",
+      "explanation": "Mean squared error between predicted Q(s,a) and r + gamma * (1-done) * Q_target(s', a*). For terminal transitions (1-done)=0 so the target is just r. This is the Bellman optimality residual."
+    },
+    {
+      "line_range": [39, 41],
+      "title": "One gradient step",
+      "explanation": "A single SGD step shrinks the TD error. Real DQN runs thousands of these per episode, refreshed from a replay buffer that breaks the correlation of consecutive on-policy samples."
+    },
+    {
+      "line_range": [43, 47],
+      "title": "Polyak (soft) target update",
+      "explanation": "Instead of copying target <- online every N steps, we interpolate slowly. tau = 0.05 means the target moves 5% of the way each step. This is the standard stabilizer in modern DQN/DDPG variants."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

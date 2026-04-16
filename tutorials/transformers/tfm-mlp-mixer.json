@@ -1,0 +1,66 @@
+{
+  "slug": "tfm-mlp-mixer",
+  "title": "MLP-Mixer",
+  "description": "Alternate token-mixing and channel-mixing MLPs - no attention, no convolutions, just matmuls.",
+  "track": "transformers",
+  "tags": ["mlp", "vision", "attention-free"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/mlp_mixer/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/mlp_mixer/__init__.py",
+    "paper_title": "MLP-Mixer: An all-MLP Architecture for Vision",
+    "paper_url": "https://arxiv.org/abs/2105.01601"
+  },
+  "estimated_minutes": 6,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-feed-forward"],
+  "key_concepts": [
+    "Token-mixing MLP: operates across patches (transpose the last two dims, MLP, transpose back)",
+    "Channel-mixing MLP: operates across features (standard per-position MLP)",
+    "Each block is LN -> token-mix + skip -> LN -> channel-mix + skip",
+    "No attention, no convolutions - all learning is in matmuls"
+  ],
+  "learning_objectives": [
+    "Build a Mixer block with token- and channel-mixing MLPs",
+    "Recognise that token-mixing is just a channel-mix with axes swapped",
+    "See the permutation-sensitivity of the token-mixing MLP"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass MixerBlock(nn.Module):\n    def __init__(self, n_patches, d_model, d_token_hidden, d_channel_hidden):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(d_model)\n        self.ln2 = nn.LayerNorm(d_model)\n        # Token-mixing MLP operates along the patches dim.\n        self.token_mlp = nn.Sequential(\n            nn.Linear(n_patches, d_token_hidden), nn.GELU(),\n            nn.Linear(d_token_hidden, n_patches))\n        # Channel-mixing MLP operates along the feature dim.\n        self.channel_mlp = nn.Sequential(\n            nn.Linear(d_model, d_channel_hidden), nn.GELU(),\n            nn.Linear(d_channel_hidden, d_model))\n\n    def forward(self, x):\n        # x: [B, n_patches, d_model]\n        # --- Token mixing: transpose so patches become the 'feature' axis ---\n        y = self.ln1(x).transpose(1, 2)\n        y = self.token_mlp(y).transpose(1, 2)\n        x = x + y\n        # --- Channel mixing: per-position MLP ---\n        x = x + self.channel_mlp(self.ln2(x))\n        return x\n\nbatch, n_patches, d_model = 1, 9, 16\nblock = MixerBlock(n_patches, d_model, d_token_hidden=32, d_channel_hidden=64)\nx = torch.randn(batch, n_patches, d_model)\ny = block(x)\n\n# Token-mixing is *not* permutation-equivariant - permuting patches changes outputs.\nperm = torch.randperm(n_patches)\ny_perm = block(x[:, perm])\nprint('permutation-equivariant?', torch.allclose(y_perm, y[:, perm], atol=1e-5))\nprint('input shape :', x.shape)\nprint('output shape:', y.shape)\nprint('params in block:', sum(p.numel() for p in block.parameters()))\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Imports",
+      "explanation": "Nothing exotic - Mixer is an exercise in applying plain MLPs along different axes of a (patches, channels) grid."
+    },
+    {
+      "line_range": [5, 17],
+      "title": "Two distinct MLPs",
+      "explanation": "token_mlp's width is n_patches (operates on the patch axis). channel_mlp's width is d_model (operates on the feature axis). They are structurally identical MLPs with different input dimensionalities."
+    },
+    {
+      "line_range": [19, 26],
+      "title": "Token-mixing sub-layer",
+      "explanation": "Transposing [B, n_patches, d_model] -> [B, d_model, n_patches] lets a Linear layer operate along the patches axis. After the MLP we transpose back. This is the only place information crosses between patches."
+    },
+    {
+      "line_range": [27, 28],
+      "title": "Channel-mixing sub-layer",
+      "explanation": "This is exactly the transformer's position-wise FFN - it does not mix across patches. Combined with token-mixing, Mixer replicates the attention+FFN pattern of a transformer without any attention weights."
+    },
+    {
+      "line_range": [30, 34],
+      "title": "Run the block",
+      "explanation": "Input shape equals output shape - Mixer is stackable like a transformer. The parameter count is dominated by channel_mlp because d_model typically exceeds n_patches."
+    },
+    {
+      "line_range": [35, 39],
+      "title": "Permutation-sensitivity",
+      "explanation": "Permuting patches and re-running gives a different answer - token_mlp's weights are indexed by patch position. Attention, in contrast, is permutation-equivariant absent positional encodings. Mixer therefore encodes position 'in the weights' rather than 'in the input'."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,81 @@
+{
+  "slug": "distill-kd",
+  "title": "Knowledge Distillation with Soft Targets",
+  "description": "Train a tiny student network to match the softened logit distribution of a larger teacher, combining KL-divergence with a cross-entropy term.",
+  "track": "distillation",
+  "tags": ["distillation", "knowledge-distillation", "kl-divergence", "compression"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/distillation/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/distillation/__init__.py",
+    "paper_title": "Distilling the Knowledge in a Neural Network",
+    "paper_url": "https://arxiv.org/abs/1503.02531"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "intermediate",
+  "prerequisites": [],
+  "key_concepts": [
+    "The teacher's softened distribution p_i = softmax(z_i / T) carries more information than one-hot labels",
+    "KL-divergence between softened student and teacher logits is the 'soft target' loss",
+    "Gradients from the soft-target loss scale as 1/T^2, so the loss is multiplied by T^2 to compensate",
+    "Final objective is a weighted sum of soft-target KL and hard-label cross entropy"
+  ],
+  "learning_objectives": [
+    "Set up a frozen teacher and a trainable student with very different capacities",
+    "Compute soft-target KL loss at temperature T and scale it by T^2",
+    "Combine with a standard CE loss and take one gradient step"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nn_classes = 5\nbatch = 4\nin_dim = 8\n\n# Teacher: wider + deeper. Pretend it's already trained; we freeze it.\nteacher = nn.Sequential(nn.Linear(in_dim, 32), nn.ReLU(),\n                        nn.Linear(32, 32), nn.ReLU(),\n                        nn.Linear(32, n_classes))\nfor p in teacher.parameters():\n    p.requires_grad = False\nteacher.eval()\n\n# Student: narrow single hidden layer.\nstudent = nn.Sequential(nn.Linear(in_dim, 8), nn.ReLU(),\n                        nn.Linear(8, n_classes))\n\nx = torch.randn(batch, in_dim)\ny = torch.randint(0, n_classes, (batch,))\n\nT = 5.0              # softening temperature\nalpha_soft = 100.0   # paper recommends ~ T^2\nalpha_hard = 0.5\n\nwith torch.no_grad():\n    teacher_logits = teacher(x)\nstudent_logits = student(x)\n\n# Soft-target KL: student log-probs vs teacher probs, both at temperature T.\n# F.kl_div expects log-probs for the input and probs for the target.\nstudent_log_soft = F.log_softmax(student_logits / T, dim=-1)\nteacher_soft     = F.softmax(teacher_logits / T, dim=-1)\nsoft_loss = F.kl_div(student_log_soft, teacher_soft, reduction='batchmean')\n\n# Hard-label cross entropy on the raw (un-softened) student logits.\nhard_loss = F.cross_entropy(student_logits, y)\n\n# Combined objective. T^2 absorbs the 1/T^2 gradient shrink from the soft term.\nloss = alpha_soft * (T ** 2) * soft_loss + alpha_hard * hard_loss\nloss.backward()\n\nprint(f'soft_loss = {soft_loss.item():.4f}')\nprint(f'hard_loss = {hard_loss.item():.4f}')\nprint(f'combined  = {loss.item():.4f}')\nprint('teacher grads are None:', all(p.grad is None for p in teacher.parameters()))\ng = sum(p.grad.norm().item() for p in student.parameters())\nprint(f'student grad-norm sum = {g:.4f}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 8],
+      "title": "Setup",
+      "explanation": "Tiny classification problem: 5 classes, batch of 4, 8-dim inputs. Everything runs on random tensors so there's no real 'correct' answer — we're demonstrating the loss mechanics, not convergence."
+    },
+    {
+      "line_range": [10, 16],
+      "title": "Frozen teacher",
+      "explanation": "In practice the teacher would be pretrained; here its random weights still give a non-uniform softmax, which is enough to show that the student's soft targets are non-trivial. We freeze it with requires_grad=False and set eval() to disable any dropout/BN behavior."
+    },
+    {
+      "line_range": [18, 20],
+      "title": "Tiny student",
+      "explanation": "Roughly 10x fewer parameters than the teacher. The whole point of distillation is to get a compact model that mimics the teacher's function on real inputs."
+    },
+    {
+      "line_range": [22, 26],
+      "title": "Temperature and loss weights",
+      "explanation": "T = 5 is the labml.ai default, following Hinton. alpha_soft ~ T^2 compensates for the 1/T^2 gradient shrink introduced by dividing logits by T; alpha_hard balances the true-label term. These are the knobs you tune in practice."
+    },
+    {
+      "line_range": [28, 30],
+      "title": "Teacher forward in no_grad",
+      "explanation": "We don't need gradients w.r.t. the teacher, so wrapping in torch.no_grad() avoids building an autograd graph through it. Student forward is outside the block so its graph is kept."
+    },
+    {
+      "line_range": [32, 36],
+      "title": "Soft-target KL loss",
+      "explanation": "F.kl_div wants log-probabilities for the 'input' argument and probabilities for the 'target'. Dividing logits by T softens both distributions — at T=5 even the highest-confidence class has weight on the 'wrong' classes, and that dark-knowledge signal is what the student learns."
+    },
+    {
+      "line_range": [38, 39],
+      "title": "Hard cross entropy",
+      "explanation": "The raw (un-temperatured) student logits are still supervised by the true labels. Mixing this in acts as a regularizer and pins the student to correct answers when the teacher is wrong."
+    },
+    {
+      "line_range": [41, 43],
+      "title": "Combining and backprop",
+      "explanation": "Total loss = alpha_soft * T^2 * KL + alpha_hard * CE. The T^2 factor is critical: without it the soft-target gradients would be hundreds of times smaller than the hard ones and the KL term would do nothing."
+    },
+    {
+      "line_range": [45, 51],
+      "title": "Verify teacher is frozen",
+      "explanation": "After .backward() every teacher parameter has .grad = None (requires_grad=False short-circuits autograd accumulation), while every student parameter has a non-zero gradient. That's the distillation setup in miniature."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

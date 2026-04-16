@@ -1,0 +1,60 @@
+{
+  "slug": "norm-weight-standardization",
+  "title": "Weight Standardization",
+  "description": "Normalize a conv layer's WEIGHTS (not activations) so each output filter has mean 0 and unit variance, smoothing the loss surface.",
+  "track": "normalization",
+  "tags": ["normalization", "weight-standardization", "cnn", "micro-batch"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/normalization/weight_standardization/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/normalization/weight_standardization/__init__.py",
+    "paper_title": "Micro-Batch Training with Batch-Channel Normalization and Weight Standardization",
+    "paper_url": "https://arxiv.org/abs/1903.10520"
+  },
+  "estimated_minutes": 6,
+  "difficulty": "intermediate",
+  "prerequisites": ["norm-batch"],
+  "key_concepts": [
+    "Standardize weights per output filter BEFORE the convolution — no extra activation pass",
+    "Mean/var reduce over input-channels, kernel-height, kernel-width; one output filter = one stats row",
+    "Complementary to small-batch norms (GroupNorm + WS is a common recipe)"
+  ],
+  "learning_objectives": [
+    "Compute per-filter mean and std of a 4D weight tensor",
+    "Write a Conv2d subclass whose forward standardizes its weights",
+    "Verify the standardized weights have the expected statistics"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\n\n\nclass WSConv2d(nn.Conv2d):\n    def forward(self, x):\n        w = self.weight  # [C_out, C_in, kH, kW]\n        # Reduce over (C_in, kH, kW) per output filter\n        mu = w.mean(dim=(1, 2, 3), keepdim=True)\n        var = w.var(dim=(1, 2, 3), unbiased=False, keepdim=True)\n        w_std = (w - mu) / torch.sqrt(var + 1e-5)\n        return F.conv2d(x, w_std, self.bias, self.stride,\n                        self.padding, self.dilation, self.groups)\n\n\nlayer = WSConv2d(in_channels=3, out_channels=4, kernel_size=3, padding=1)\n\n# Inspect RAW weight stats per output filter (before standardization)\nw = layer.weight.detach()\nprint('raw weight mean per filter:', w.mean(dim=(1, 2, 3)))\nprint('raw weight var  per filter:', w.var(dim=(1, 2, 3), unbiased=False))\n\n# Run a forward pass and inspect the on-the-fly standardized weights\nx = torch.randn(1, 3, 8, 8)\n_ = layer(x)\nmu = w.mean(dim=(1, 2, 3), keepdim=True)\nvar = w.var(dim=(1, 2, 3), unbiased=False, keepdim=True)\nw_hat = (w - mu) / torch.sqrt(var + 1e-5)\nprint('standardized mean per filter:', w_hat.mean(dim=(1, 2, 3)))\nprint('standardized var  per filter:', w_hat.var(dim=(1, 2, 3), unbiased=False))\n",
+  "annotations": [
+    {
+      "line_range": [1, 5],
+      "title": "Setup",
+      "explanation": "Weight standardization is a lightweight wrapper around a standard Conv2d. No extra parameters, no running stats."
+    },
+    {
+      "line_range": [7, 16],
+      "title": "Standardize inside forward",
+      "explanation": "Each output filter (row 0 of w.shape) has its own mean/std computed over its full receptive field (C_in * kH * kW weights). We whiten and then convolve with the whitened weights. The standardization is part of the compute graph, so gradients flow through mu and var."
+    },
+    {
+      "line_range": [19, 19],
+      "title": "Instantiate as a regular conv",
+      "explanation": "Same constructor signature as nn.Conv2d. Drop-in replacement — any existing architecture just swaps the class name."
+    },
+    {
+      "line_range": [21, 24],
+      "title": "Raw weights are NOT standardized",
+      "explanation": "Kaiming init gives each filter some random mean and variance. That's the before-state we'll compare against."
+    },
+    {
+      "line_range": [26, 33],
+      "title": "After forward: per-filter mean 0, var 1",
+      "explanation": "After the WSConv2d.forward path, the *effective* weights used in the convolution have zero mean and unit variance per output filter. This mimics what BatchNorm would achieve for activations but does it at the weight level instead — so it works at batch size 1."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

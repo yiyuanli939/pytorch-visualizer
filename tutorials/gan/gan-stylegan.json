@@ -1,0 +1,76 @@
+{
+  "slug": "gan-stylegan",
+  "title": "StyleGAN2 — Weight Modulation / Demodulation",
+  "description": "The StyleGAN2 generator maps z to an intermediate style w, then modulates conv weights per-sample and demodulates to preserve signal magnitude.",
+  "track": "gan",
+  "tags": ["gan", "stylegan", "weight-modulation", "mapping-network"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/gan/stylegan/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/gan/stylegan/__init__.py",
+    "paper_title": "Analyzing and Improving the Image Quality of StyleGAN",
+    "paper_url": "https://arxiv.org/abs/1912.04958"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "advanced",
+  "prerequisites": ["gan-dcgan"],
+  "key_concepts": [
+    "Mapping network f: z -> w produces a disentangled style vector",
+    "A learned affine turns w into a per-input-channel scale s",
+    "Modulated weights: w'_{ijk} = s_i * w_{ijk}",
+    "Demodulation: divide by sqrt(sum(w'^2) + eps) so output variance stays ~1"
+  ],
+  "learning_objectives": [
+    "Build the mapping network f",
+    "Implement modulated + demodulated 2D convolution per-sample (via grouped conv)",
+    "Confirm output variance is roughly independent of style magnitude"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nbatch = 2\nin_ch = 4\nout_ch = 4\nk = 3\nH = W = 8\nz_dim = 8\nw_dim = 8\n\n# Mapping network: z -> w (paper uses 8 layers; 2 is enough for the idea)\nmapping = nn.Sequential(\n    nn.Linear(z_dim, w_dim), nn.LeakyReLU(0.2),\n    nn.Linear(w_dim, w_dim), nn.LeakyReLU(0.2),\n)\n# Affine A: w -> per-input-channel style scale s\nA = nn.Linear(w_dim, in_ch)\n\n# The conv weight is a parameter (not an nn.Conv2d) so we can modulate it.\nweight = nn.Parameter(torch.randn(out_ch, in_ch, k, k) * (1 / (in_ch * k * k) ** 0.5))\n\n# Input feature map and latents\nx = torch.randn(batch, in_ch, H, W)\nz = torch.randn(batch, z_dim)\nw = mapping(z)\ns = A(w) + 1.0  # bias toward s=1 so initial scale is neutral\n\n# ----- Modulation: scale the weight's input-channel dim by s (per sample) -----\n# weight: [O, I, k, k]  ->  [B, O, I, k, k] after multiplying by s[:, None, :, None, None]\nw_mod = weight[None, :, :, :, :] * s[:, None, :, None, None]\n\n# ----- Demodulation: normalize so each output channel has unit L2 over (I, k, k) -----\ndemod = torch.rsqrt((w_mod ** 2).sum(dim=[2, 3, 4], keepdim=True) + 1e-8)\nw_final = w_mod * demod  # [B, O, I, k, k]\n\n# ----- Apply as grouped convolution: fold batch into groups -----\nx_grouped = x.view(1, batch * in_ch, H, W)\nw_grouped = w_final.view(batch * out_ch, in_ch, k, k)\nout = F.conv2d(x_grouped, w_grouped, padding=k // 2, groups=batch)\nout = out.view(batch, out_ch, H, W)\n\nprint('out shape:', tuple(out.shape))\nprint('per-sample std (should be ~1):', out.std(dim=[1, 2, 3]).tolist())\n",
+  "annotations": [
+    {
+      "line_range": [1, 12],
+      "title": "Dimensions",
+      "explanation": "StyleGAN2's core innovation lives inside one modulated conv layer — not the whole synthesis network. We work with 8x8 feature maps and 4 channels to show the mechanism."
+    },
+    {
+      "line_range": [14, 20],
+      "title": "Mapping network + affine",
+      "explanation": "The mapping network disentangles the latent: w lives in a space where semantic factors are more linear than in z. The affine A is learned per-layer — different layers pull different 'styles' from the shared w."
+    },
+    {
+      "line_range": [22, 23],
+      "title": "Weight as a raw parameter",
+      "explanation": "We don't use nn.Conv2d because its weight is fixed across the batch. StyleGAN2 needs per-sample modulated weights, so we own the parameter directly and apply F.conv2d below with grouped conv as the trick."
+    },
+    {
+      "line_range": [25, 29],
+      "title": "Style scale (with +1 bias)",
+      "explanation": "s = A(w) + 1 centers the style around 1 so the conv starts near-identity. This matters at initialization: if s were centered at 0 the conv output would collapse before training picks up."
+    },
+    {
+      "line_range": [31, 33],
+      "title": "Modulation",
+      "explanation": "Each sample's weight is scaled along the input-channel axis by its own style s. Conceptually this is equivalent to multiplying the input feature map's channels by s and then convolving — but doing it on weights lets us fuse the demodulation step."
+    },
+    {
+      "line_range": [35, 37],
+      "title": "Demodulation — the paper's key fix",
+      "explanation": "Original StyleGAN used AdaIN after the conv, which caused 'blob' artifacts. Demodulation divides each output channel's weight by its L2 norm BEFORE the conv — under the assumption of unit-variance inputs this restores unit-variance outputs without the AdaIN artifacts."
+    },
+    {
+      "line_range": [39, 43],
+      "title": "Grouped conv trick",
+      "explanation": "Different per-sample weights are impossible in standard Conv2d. Reshape: stack B samples' channels into one big input ([1, B*I, H, W]), stack B weights into one big filter bank ([B*O, I, k, k]), and use groups=B. The grouped conv keeps sample-b's channels mapped only to sample-b's filters."
+    },
+    {
+      "line_range": [45, 46],
+      "title": "Variance check",
+      "explanation": "The per-sample std should be close to 1, confirming demodulation preserved the signal magnitude regardless of what style scale s was applied. That is what lets StyleGAN2 stack dozens of these layers without activations exploding or vanishing."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

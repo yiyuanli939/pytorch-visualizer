@@ -1,0 +1,61 @@
+{
+  "slug": "tfm-hourglass",
+  "title": "Hourglass Transformer",
+  "description": "Hierarchical transformer: down-sample tokens, process at coarser scale, up-sample and add residual from the fine scale.",
+  "track": "transformers",
+  "tags": ["hierarchical", "efficient", "hourglass"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/hour_glass/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/hour_glass/__init__.py",
+    "paper_title": "Hierarchical Transformers Are More Efficient Language Models",
+    "paper_url": "https://arxiv.org/abs/2110.13711"
+  },
+  "estimated_minutes": 8,
+  "difficulty": "advanced",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Stacked U-Net-like shape: encoder layers down-sample, middle layers process compressed seq, decoder up-samples",
+    "Down-sample via average pooling; up-sample via naive repeat-interleave",
+    "Skip connection adds the fine-scale pre-downsample tensor back after up-sampling",
+    "Total compute is lower because the middle stack sees T/k tokens instead of T"
+  ],
+  "learning_objectives": [
+    "Build a three-level hourglass around a transformer block",
+    "Wire the down-sample and up-sample operations",
+    "Verify output shape matches input shape"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nimport math\n\nclass TinyBlock(nn.Module):\n    def __init__(self, d_model, heads):\n        super().__init__()\n        self.ln1 = nn.LayerNorm(d_model)\n        self.ln2 = nn.LayerNorm(d_model)\n        self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)\n        self.proj = nn.Linear(d_model, d_model, bias=False)\n        self.ff = nn.Sequential(nn.Linear(d_model, 4*d_model), nn.GELU(), nn.Linear(4*d_model, d_model))\n        self.heads, self.d_head = heads, d_model // heads\n\n    def attn(self, x):\n        B, T, D = x.shape\n        q, k, v = self.qkv(x).chunk(3, dim=-1)\n        q = q.view(B, T, self.heads, self.d_head).transpose(1, 2)\n        k = k.view(B, T, self.heads, self.d_head).transpose(1, 2)\n        v = v.view(B, T, self.heads, self.d_head).transpose(1, 2)\n        s = (q @ k.transpose(-2, -1)) / math.sqrt(self.d_head)\n        return (F.softmax(s, dim=-1) @ v).transpose(1, 2).reshape(B, T, D)\n\n    def forward(self, x):\n        x = x + self.proj(self.attn(self.ln1(x)))\n        x = x + self.ff(self.ln2(x))\n        return x\n\ndef down(x, k):\n    # Average-pool by factor k along the time axis.  [B, T, D] -> [B, T/k, D]\n    B, T, D = x.shape\n    return x.view(B, T // k, k, D).mean(dim=2)\n\ndef up(x, k):\n    # Naive repeat along the time axis.  [B, T/k, D] -> [B, T, D]\n    return x.repeat_interleave(k, dim=1)\n\nclass Hourglass(nn.Module):\n    def __init__(self, d_model, heads, k):\n        super().__init__()\n        self.pre = TinyBlock(d_model, heads)      # fine scale\n        self.mid = TinyBlock(d_model, heads)      # coarse scale\n        self.post = TinyBlock(d_model, heads)     # fine scale\n        self.k = k\n\n    def forward(self, x):\n        fine = self.pre(x)\n        coarse = down(fine, self.k)\n        coarse = self.mid(coarse)\n        up_fine = up(coarse, self.k)\n        return self.post(up_fine + fine)          # skip connection\n\nbatch, seq, d_model, heads, k = 1, 8, 16, 2, 2\nmodel = Hourglass(d_model, heads, k)\nx = torch.randn(batch, seq, d_model)\ny = model(x)\n\nprint('input shape :', x.shape)\nprint('output shape:', y.shape)\nprint('middle block sees shape [B, {}/k={}]'.format(seq, seq // k))\n",
+  "annotations": [
+    {
+      "line_range": [1, 27],
+      "title": "Tiny transformer block",
+      "explanation": "A self-contained block: LN -> attention -> residual, LN -> FFN -> residual. Hourglass just stacks three of these around a down-sample/up-sample sandwich."
+    },
+    {
+      "line_range": [29, 36],
+      "title": "Down-sample and up-sample",
+      "explanation": "Average pooling is the simplest down-sampler (the paper also tries attention-based pooling). Up-sampling with repeat_interleave 'smears' each coarse token over k fine positions - crude but effective when combined with the skip connection."
+    },
+    {
+      "line_range": [38, 44],
+      "title": "The three-stage stack",
+      "explanation": "pre runs at length T, mid runs at length T/k, post runs at length T again. The middle stage does the bulk of the semantic work but with k-fold fewer tokens - this is where FLOPs are saved."
+    },
+    {
+      "line_range": [45, 50],
+      "title": "Skip connection preserves fine detail",
+      "explanation": "Adding the pre-downsample activations after up-sampling gives the post block access to original fine-grained information. Without this skip, repeat_interleave alone would lose all token-level detail."
+    },
+    {
+      "line_range": [52, 58],
+      "title": "Run it",
+      "explanation": "Input and output have identical shapes despite the compressed middle. A real hourglass stacks many of these with progressively deeper compression ratios - resembling a U-Net more than a plain transformer."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

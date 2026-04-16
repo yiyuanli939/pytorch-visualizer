@@ -1,0 +1,60 @@
+{
+  "slug": "opt-adam-warmup",
+  "title": "Adam with Linear Warmup",
+  "description": "Adam with lr that ramps linearly from ~0 to its target value over the first W steps — stabilizes large-batch training.",
+  "track": "optimizers",
+  "tags": ["optimizer", "adam", "warmup", "schedule"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/optimizers/adam_warmup.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/optimizers/adam_warmup.py",
+    "paper_title": "Adam: A Method for Stochastic Optimization (with linear warmup)",
+    "paper_url": "https://arxiv.org/abs/1412.6980"
+  },
+  "estimated_minutes": 5,
+  "difficulty": "beginner",
+  "prerequisites": ["opt-adam"],
+  "key_concepts": [
+    "lr(t) = target_lr * min(1, t/W) — linear ramp then constant",
+    "During warmup the adaptive estimates m, v are still noisy, so the small lr prevents early-training divergence",
+    "After step W the schedule becomes plain Adam at the target lr"
+  ],
+  "learning_objectives": [
+    "Inject a warmup factor into the Adam step",
+    "Print the effective learning rate over the first few steps",
+    "See how the parameter moves less on step 1 than on step 5"
+  ],
+  "code": "import torch\n\ntorch.manual_seed(0)\n\ntheta = torch.tensor([1.0, 1.0], requires_grad=True)\n\ntarget_lr = 0.1\nwarmup = 5  # linearly ramp over the first 5 steps\nbeta1, beta2, eps = 0.9, 0.999, 1e-8\n\nm = torch.zeros_like(theta)\nv = torch.zeros_like(theta)\n\ndef warmup_lr(t):\n    return target_lr * min(1.0, t / warmup)\n\n\nfor t in range(1, 8):\n    loss = 0.5 * (theta ** 2).sum()\n    loss.backward()\n    g = theta.grad\n\n    m = beta1 * m + (1 - beta1) * g\n    v = beta2 * v + (1 - beta2) * g * g\n    m_hat = m / (1 - beta1 ** t)\n    v_hat = v / (1 - beta2 ** t)\n\n    lr_t = warmup_lr(t)\n    with torch.no_grad():\n        theta -= lr_t * m_hat / (torch.sqrt(v_hat) + eps)\n        theta.grad.zero_()\n\n    print(f'step {t}: lr={lr_t:.4f}  theta={theta.detach().tolist()}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 12],
+      "title": "Same Adam state as before",
+      "explanation": "The only thing warmup changes is the effective learning rate at each step. m, v and their bias corrections are identical to plain Adam."
+    },
+    {
+      "line_range": [14, 15],
+      "title": "The schedule",
+      "explanation": "lr(t) = target_lr * min(1, t/W). Step 1: 0.02. Step 3: 0.06. Step 5 and beyond: 0.10. A one-line function."
+    },
+    {
+      "line_range": [18, 26],
+      "title": "Adam core unchanged",
+      "explanation": "Compute the gradient, update the EMAs, bias-correct. This is exactly the plain-Adam path."
+    },
+    {
+      "line_range": [28, 31],
+      "title": "Inject the scheduled lr",
+      "explanation": "Plug lr_t (not target_lr) into the update. After step W the two are equal and warmup has no further effect."
+    },
+    {
+      "line_range": [33, 33],
+      "title": "Read the print",
+      "explanation": "You can see lr_t grow 0.02 -> 0.04 -> ... -> 0.10 and then stay at 0.10. Compare theta's trajectory to plain Adam: the first few steps move less, giving m and v a chance to become meaningful before we start taking aggressive steps."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

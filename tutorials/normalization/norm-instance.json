@@ -1,0 +1,65 @@
+{
+  "slug": "norm-instance",
+  "title": "Instance Normalization",
+  "description": "Normalize each (sample, channel) pair over spatial dims — removes per-image contrast, ideal for style transfer.",
+  "track": "normalization",
+  "tags": ["normalization", "instance-norm", "style-transfer", "cnn"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/normalization/instance_norm/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/normalization/instance_norm/__init__.py",
+    "paper_title": "Instance Normalization: The Missing Ingredient for Fast Stylization",
+    "paper_url": "https://arxiv.org/abs/1607.08022"
+  },
+  "estimated_minutes": 5,
+  "difficulty": "beginner",
+  "prerequisites": ["norm-batch"],
+  "key_concepts": [
+    "Reduce over H and W only — keep batch and channel separate",
+    "Strips contrast/mean-brightness info from each feature map, which is desirable for stylization",
+    "Equivalent to GroupNorm with groups=channels"
+  ],
+  "learning_objectives": [
+    "Compute instance-norm stats and verify per (batch, channel) whitening",
+    "Contrast with batch-norm (which averages across the batch) and layer-norm (which averages across channels)",
+    "Reproduce nn.InstanceNorm2d"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\n\nB, C, H, W = 2, 3, 4, 4\nx = torch.randn(B, C, H, W) * 2.0 + 1.0\n\n# Before: per (batch, channel) mean varies\nmean_in = x.mean(dim=(2, 3))\nvar_in = x.var(dim=(2, 3), unbiased=False)\nprint('input  per-sample per-channel mean:\\n', mean_in)\nprint('input  per-sample per-channel var :\\n', var_in)\n\n# InstanceNorm: reduce over spatial dims only\neps = 1e-5\nmu = x.mean(dim=(2, 3), keepdim=True)\nvar = x.var(dim=(2, 3), unbiased=False, keepdim=True)\nx_hat = (x - mu) / torch.sqrt(var + eps)\n\n# Optional per-channel affine (often disabled for style transfer)\ngamma = torch.ones(1, C, 1, 1)\nbeta = torch.zeros(1, C, 1, 1)\ny = gamma * x_hat + beta\n\nprint('output per-sample per-channel mean:\\n', y.mean(dim=(2, 3)))\nprint('output per-sample per-channel var :\\n', y.var(dim=(2, 3), unbiased=False))\n\n# Reference\ninn = nn.InstanceNorm2d(C, eps=eps, affine=False)\nprint('matches nn.InstanceNorm2d:', torch.allclose(y, inn(x), atol=1e-5))\n",
+  "annotations": [
+    {
+      "line_range": [1, 7],
+      "title": "4D feature map",
+      "explanation": "Classic conv layout [B, C, H, W]. Instance norm is the natural choice when the batch dimension is unreliable (e.g., batch size 1 during style transfer inference)."
+    },
+    {
+      "line_range": [9, 13],
+      "title": "Per-image per-channel brightness",
+      "explanation": "Each feature map (one channel of one image) has its own average activation. In stylization we think of this as a contrast level — we want to erase it before re-styling."
+    },
+    {
+      "line_range": [15, 19],
+      "title": "Reduce only over H, W",
+      "explanation": "dim=(2, 3) keeps B and C separate. So we produce B*C means, one per feature map. This is Layer-norm 'within one map' — it cannot leak statistics between samples or channels."
+    },
+    {
+      "line_range": [21, 24],
+      "title": "Affine (often unused in IN)",
+      "explanation": "PyTorch's InstanceNorm2d defaults affine=False. For stylization we explicitly do NOT want to re-learn a mean brightness per channel — we just need whitening."
+    },
+    {
+      "line_range": [26, 28],
+      "title": "Inspect: each map is now standard",
+      "explanation": "All B*C mean/var pairs should be ~0 / ~1. Compared to batch-norm, notice the means printed earlier for each channel varied across samples — here they are independently driven to zero."
+    },
+    {
+      "line_range": [30, 32],
+      "title": "Cross-check with nn.InstanceNorm2d",
+      "explanation": "affine=False matches our hand-rolled version. Note: InstanceNorm2d in train() mode does NOT track running stats unless you set track_running_stats=True."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

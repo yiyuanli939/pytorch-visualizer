@@ -1,0 +1,71 @@
+{
+  "slug": "tfm-xl",
+  "title": "Transformer-XL: Segment-Level Recurrence",
+  "description": "Cache activations from the previous segment as extra keys/values, extending effective context without recomputation.",
+  "track": "transformers",
+  "tags": ["attention", "long-context", "transformer-xl"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/xl/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/xl/__init__.py",
+    "paper_title": "Transformer-XL: Attentive Language Models Beyond a Fixed-Length Context",
+    "paper_url": "https://arxiv.org/abs/1901.02860"
+  },
+  "estimated_minutes": 8,
+  "difficulty": "advanced",
+  "prerequisites": ["tfm-mha", "tfm-relative-mha"],
+  "key_concepts": [
+    "Previous segment's hidden states are detached and prepended to the current segment's keys/values",
+    "Queries are only from the current segment; keys/values span mem + current",
+    "Gradients do not flow through the cached memory (detached)",
+    "Pairs with relative positional encoding so absolute positions don't matter"
+  ],
+  "learning_objectives": [
+    "Cache a segment's hidden states as memory",
+    "Concatenate memory with current KV for extended context",
+    "Understand why memory must be detached to prevent gradient blow-up"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nimport math\n\nclass XLAttention(nn.Module):\n    def __init__(self, d_model, heads):\n        super().__init__()\n        self.heads, self.d_head = heads, d_model // heads\n        self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)\n        self.proj = nn.Linear(d_model, d_model, bias=False)\n\n    def forward(self, x, mem=None):\n        # x  : [B, T_cur, D]\n        # mem: [B, T_mem, D] or None\n        B, T_cur, D = x.shape\n\n        # Queries are only from x; keys/values look at [mem, x].\n        q, k_cur, v_cur = self.qkv(x).chunk(3, dim=-1)\n        if mem is not None:\n            _, k_mem, v_mem = self.qkv(mem).chunk(3, dim=-1)\n            k = torch.cat([k_mem, k_cur], dim=1)\n            v = torch.cat([v_mem, v_cur], dim=1)\n        else:\n            k, v = k_cur, v_cur\n        T_kv = k.size(1)\n\n        q = q.view(B, T_cur, self.heads, self.d_head).transpose(1, 2)\n        k = k.view(B, T_kv, self.heads, self.d_head).transpose(1, 2)\n        v = v.view(B, T_kv, self.heads, self.d_head).transpose(1, 2)\n\n        scores = q @ k.transpose(-2, -1) / math.sqrt(self.d_head)\n\n        # Causal mask across the extended KV: query i in the current segment\n        # can see everything in mem plus current positions <= i.\n        T_mem = T_kv - T_cur\n        idx_q = torch.arange(T_cur)[:, None] + T_mem\n        idx_k = torch.arange(T_kv)[None, :]\n        mask = (idx_k > idx_q)\n        scores = scores.masked_fill(mask.to(scores.device), float('-inf'))\n\n        attn = F.softmax(scores, dim=-1)\n        out = (attn @ v).transpose(1, 2).reshape(B, T_cur, D)\n        return self.proj(out)\n\nd_model, heads, seg_len = 16, 2, 4\nattn = XLAttention(d_model, heads)\n\n# Segment 1: no memory yet.\nseg1 = torch.randn(1, seg_len, d_model)\nout1 = attn(seg1, mem=None)\n\n# Cache segment 1 as detached memory, then process segment 2.\nmem = seg1.detach()\nseg2 = torch.randn(1, seg_len, d_model)\nout2 = attn(seg2, mem=mem)\n\nprint('segment 1 output shape :', out1.shape)\nprint('segment 2 output shape :', out2.shape)\nprint('memory shape (prepended):', mem.shape)\nprint('segment 2 sees context of length', mem.size(1) + seg2.size(1))\n",
+  "annotations": [
+    {
+      "line_range": [1, 11],
+      "title": "Module layout",
+      "explanation": "A standard fused Q/K/V projection plus an output projection. All the novelty lives in how mem is threaded through forward, not in the weights."
+    },
+    {
+      "line_range": [13, 26],
+      "title": "Extended keys/values",
+      "explanation": "Queries come only from the current segment x, but keys and values are the concatenation of mem and x. This is why effective context grows without doubling the size of x."
+    },
+    {
+      "line_range": [28, 32],
+      "title": "Per-head reshape",
+      "explanation": "Note that T_kv may be larger than T_cur now. Attention scores are therefore rectangular [T_cur, T_kv], not square - this shape asymmetry is the visible fingerprint of segment-level recurrence."
+    },
+    {
+      "line_range": [34, 41],
+      "title": "Causal mask across extended KV",
+      "explanation": "The absolute-position math here is easier than you'd expect: the query at position i (within the current segment) corresponds to absolute position T_mem + i, and it may attend to any key j <= T_mem + i. That single inequality yields the triangular mask."
+    },
+    {
+      "line_range": [43, 45],
+      "title": "Final projection",
+      "explanation": "Otherwise identical to standard attention. The key takeaway is that no matter how long mem is, the output tensor has the shape of the current segment - downstream blocks are agnostic to memory length."
+    },
+    {
+      "line_range": [47, 54],
+      "title": "Run two segments",
+      "explanation": "Segment 1 runs with mem=None; segment 2 uses the detached output of segment 1 as memory. Detaching is crucial: without it, backprop would try to propagate through the entire segment history, exploding memory."
+    },
+    {
+      "line_range": [55, 60],
+      "title": "Inspect",
+      "explanation": "Segment 2 now sees an effective context of 2*seg_len tokens despite its own length being seg_len. Stacking more segments lets the model attend to far more history than vanilla transformers of the same size."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

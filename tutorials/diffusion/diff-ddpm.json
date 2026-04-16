@@ -1,0 +1,67 @@
+{
+  "slug": "diff-ddpm",
+  "title": "Denoising Diffusion Probabilistic Models (DDPM)",
+  "description": "A generative model that learns to reverse a fixed Gaussian noising process by predicting the added noise at each step.",
+  "track": "diffusion",
+  "tags": ["diffusion", "ddpm", "generative", "noise-prediction"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/diffusion/ddpm/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/diffusion/ddpm/__init__.py",
+    "paper_title": "Denoising Diffusion Probabilistic Models",
+    "paper_url": "https://arxiv.org/abs/2006.11239"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "intermediate",
+  "prerequisites": [],
+  "key_concepts": [
+    "Linear beta schedule defines the forward noising variances",
+    "alpha_bar_t = prod(1 - beta_s) gives a closed-form q(x_t | x_0)",
+    "Simplified loss: predict the noise epsilon added during forward process",
+    "Reverse mean mu_theta(x_t, t) is a deterministic function of the predicted noise"
+  ],
+  "learning_objectives": [
+    "Construct the beta / alpha_bar schedules",
+    "Sample x_t from x_0 in one shot (q_sample)",
+    "Compute the L_simple MSE loss on a noise-predicting model",
+    "Take one reverse-process step (p_sample)"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\nT = 20          # total diffusion steps (paper: 1000)\nbatch = 2\ndim = 8\n\n# ----- Beta schedule (linear) and derived quantities -----\nbeta = torch.linspace(1e-4, 0.02, T)\nalpha = 1.0 - beta\nalpha_bar = torch.cumprod(alpha, dim=0)  # prod_{s<=t} alpha_s\n\n# ----- A tiny noise-prediction model epsilon_theta(x_t, t) -----\n# Real DDPM uses a U-Net. Here an MLP conditioned on a sinusoidal t-embedding is enough.\nclass EpsModel(nn.Module):\n    def __init__(self, d):\n        super().__init__()\n        self.t_embed = nn.Linear(1, d)\n        self.net = nn.Sequential(nn.Linear(2 * d, 32), nn.SiLU(), nn.Linear(32, d))\n    def forward(self, x, t):\n        # t is a LongTensor [batch]; normalize to [0,1] for embedding\n        te = self.t_embed(t.float().unsqueeze(-1) / T)\n        return self.net(torch.cat([x, te], dim=-1))\n\neps_model = EpsModel(dim)\n\n# ----- Forward process: q(x_t | x_0) in closed form -----\nx0 = torch.randn(batch, dim)\nt  = torch.randint(0, T, (batch,))                 # one random t per sample\na_bar_t = alpha_bar[t].unsqueeze(-1)               # [batch, 1]\neps = torch.randn_like(x0)                         # the TRUE noise\nx_t = a_bar_t.sqrt() * x0 + (1 - a_bar_t).sqrt() * eps\n\n# ----- Training loss: predict that noise -----\npred = eps_model(x_t, t)\nloss = ((pred - eps) ** 2).mean()\nloss.backward()\nprint('L_simple:', loss.item())\n\n# ----- One reverse step: p_sample(x_t -> x_{t-1}) -----\n# Assume we picked t=5 for the whole batch\ntt = torch.full((batch,), 5, dtype=torch.long)\nx = torch.randn(batch, dim)  # a noisy sample\nwith torch.no_grad():\n    eps_hat = eps_model(x, tt)\n    a_t   = alpha[tt].unsqueeze(-1)\n    a_bar = alpha_bar[tt].unsqueeze(-1)\n    b_t   = beta[tt].unsqueeze(-1)\n    # mu_theta = 1/sqrt(alpha_t) * (x_t - beta_t / sqrt(1 - alpha_bar_t) * eps_hat)\n    mean = (x - b_t / (1 - a_bar).sqrt() * eps_hat) / a_t.sqrt()\n    # Add noise ~ N(0, beta_t * I) for t > 0 (here we just show the formula)\n    noise = torch.randn_like(x)\n    x_prev = mean + b_t.sqrt() * noise\nprint('x_prev shape:', tuple(x_prev.shape))\n",
+  "annotations": [
+    {
+      "line_range": [1, 12],
+      "title": "Schedule",
+      "explanation": "beta_t ranges linearly from 1e-4 to 0.02 over T steps — small per-step noise, huge cumulative noise. alpha_bar_t = prod(alpha_s) is the variance-preserving cumulative factor that lets us jump directly from x_0 to any x_t."
+    },
+    {
+      "line_range": [14, 25],
+      "title": "The noise-prediction model",
+      "explanation": "The network's job is NOT to predict x_0 but to predict the noise eps that was mixed in. The paper shows this parametrization is equivalent to learning the reverse mean but numerically better behaved. Time t is injected via a learned embedding (paper uses sinusoidal then MLP)."
+    },
+    {
+      "line_range": [28, 33],
+      "title": "One-shot forward sample (q_sample)",
+      "explanation": "q(x_t | x_0) = N(sqrt(alpha_bar_t) x_0, (1 - alpha_bar_t) I). This closed form is the reason DDPM is tractable: we never run T forward steps, we sample t uniformly and jump there. eps stored now becomes the training target."
+    },
+    {
+      "line_range": [35, 38],
+      "title": "L_simple",
+      "explanation": "The full variational bound collapses to a weighted MSE; Ho et al. find an UNweighted MSE between the true noise and the predicted noise works better in practice. That one line IS the entire DDPM training objective."
+    },
+    {
+      "line_range": [40, 52],
+      "title": "One reverse step",
+      "explanation": "mu_theta(x_t, t) = (x_t - beta_t/sqrt(1-alpha_bar_t) * eps_hat) / sqrt(alpha_t). At inference you start with pure noise x_T and repeat this T times, each step peeling off a little noise. Adding a fresh N(0, beta_t I) term maintains the reverse-process variance (except at t=0)."
+    },
+    {
+      "line_range": [54, 54],
+      "title": "From toy to U-Net",
+      "explanation": "The only thing separating this MLP demo from an image-generating DDPM is replacing EpsModel with a U-Net (see tutorials/unet/*) that takes [B, C, H, W] and a timestep embedding. The training code above is unchanged."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

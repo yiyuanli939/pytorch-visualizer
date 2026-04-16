@@ -1,0 +1,65 @@
+{
+  "slug": "norm-batch",
+  "title": "Batch Normalization",
+  "description": "Normalize each feature across the batch so every channel has unit variance before the learnable affine scale/shift.",
+  "track": "normalization",
+  "tags": ["normalization", "batch-norm", "regularization", "cnn"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/normalization/batch_norm/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/normalization/batch_norm/__init__.py",
+    "paper_title": "Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift",
+    "paper_url": "https://arxiv.org/abs/1502.03167"
+  },
+  "estimated_minutes": 6,
+  "difficulty": "beginner",
+  "prerequisites": [],
+  "key_concepts": [
+    "Statistics are computed per channel across (batch, spatial) — so each channel keeps its own distribution",
+    "gamma and beta are learnable, so the network can undo the normalization if it wants to",
+    "Train mode uses batch statistics; eval mode uses running averages"
+  ],
+  "learning_objectives": [
+    "Identify which axes batch-norm reduces over for a 4D feature map",
+    "See input mean/var collapse to ~0/1 per channel after normalization",
+    "Recognize gamma/beta as the affine transform applied after whitening"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\n\n# 2D feature map: [batch=4, channels=3, H=2, W=2]\nx = torch.randn(4, 3, 2, 2) * 2.0 + 5.0  # non-zero mean, non-unit var on purpose\n\n# Per-channel stats BEFORE normalization (reduce over batch + spatial, keep channel)\nmean_in = x.mean(dim=(0, 2, 3))\nvar_in = x.var(dim=(0, 2, 3), unbiased=False)\nprint('input mean per channel:', mean_in)\nprint('input var  per channel:', var_in)\n\n# Manual batch norm\neps = 1e-5\nmu = x.mean(dim=(0, 2, 3), keepdim=True)\nvar = x.var(dim=(0, 2, 3), unbiased=False, keepdim=True)\nx_hat = (x - mu) / torch.sqrt(var + eps)\n\n# Learnable affine: one gamma, one beta per channel\ngamma = torch.ones(1, 3, 1, 1)\nbeta = torch.zeros(1, 3, 1, 1)\ny = gamma * x_hat + beta\n\nprint('output mean per channel:', y.mean(dim=(0, 2, 3)))\nprint('output var  per channel:', y.var(dim=(0, 2, 3), unbiased=False))\n\n# Cross-check against nn.BatchNorm2d\nbn = nn.BatchNorm2d(3, eps=eps, affine=False)\nbn.train()\ny_ref = bn(x)\nprint('matches nn.BatchNorm2d:', torch.allclose(y, y_ref, atol=1e-5))\n",
+  "annotations": [
+    {
+      "line_range": [1, 7],
+      "title": "Make a batch that is NOT normalized",
+      "explanation": "We deliberately shift and scale the random tensor so the input distribution is far from N(0,1). This makes the effect of batch-norm visible in the prints."
+    },
+    {
+      "line_range": [9, 13],
+      "title": "Per-channel statistics",
+      "explanation": "Batch-norm reduces over every axis except the channel axis. For a [B, C, H, W] tensor that means dims (0, 2, 3). Each channel ends up with its own scalar mean and variance."
+    },
+    {
+      "line_range": [15, 19],
+      "title": "Whitening",
+      "explanation": "Subtract the per-channel mean, divide by the per-channel std. Epsilon prevents divide-by-zero when a channel is constant. After this line the per-channel mean is 0 and variance is 1 — by construction."
+    },
+    {
+      "line_range": [21, 24],
+      "title": "Learnable affine scale/shift",
+      "explanation": "gamma and beta give the network back the freedom to produce any mean/variance it wants per channel. Setting gamma=1, beta=0 is the identity affine — so the output stats below still read 0/1."
+    },
+    {
+      "line_range": [26, 28],
+      "title": "Verify the whitening happened",
+      "explanation": "Output mean ~ 0 and variance ~ 1 per channel. Compare against the raw input stats printed earlier — that is the 'reducing internal covariate shift' claim from the paper."
+    },
+    {
+      "line_range": [30, 34],
+      "title": "Cross-check with torch.nn.BatchNorm2d",
+      "explanation": "affine=False disables the module's gamma/beta so we compare pure whitening. train() mode uses batch stats (what we computed); eval() mode would use running averages accumulated from prior batches."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

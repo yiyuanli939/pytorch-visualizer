@@ -1,0 +1,71 @@
+{
+  "slug": "caps-dynamic-routing",
+  "title": "Capsule Networks: Squash and Dynamic Routing",
+  "description": "A capsule is a vector whose length encodes probability; dynamic routing iteratively agrees on which lower capsule should route to which higher capsule.",
+  "track": "capsule_networks",
+  "tags": ["capsule", "routing", "squash", "agreement"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/capsule_networks/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/capsule_networks/__init__.py",
+    "paper_title": "Dynamic Routing Between Capsules",
+    "paper_url": "https://arxiv.org/abs/1710.09829"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "advanced",
+  "prerequisites": [],
+  "key_concepts": [
+    "Each capsule outputs a vector; its length is squashed into [0, 1) to encode a probability",
+    "A transformation matrix W_ij turns a lower capsule u_i into a prediction u_hat_{j|i} for higher capsule j",
+    "Routing-by-agreement iteratively updates coupling coefficients c_ij based on dot-product agreement",
+    "Softmax over j (not i) ensures each lower capsule's output is distributed among higher capsules"
+  ],
+  "learning_objectives": [
+    "Implement the squash non-linearity",
+    "Compute prediction vectors u_hat from primary capsules with a weight tensor W",
+    "Run 3 iterations of dynamic routing and inspect how coupling coefficients concentrate"
+  ],
+  "code": "import torch\nimport torch.nn.functional as F\n\ndef squash(s, dim=-1, eps=1e-8):\n    # s: tensor whose last dim is the capsule vector.\n    # Output length is in [0, 1): ||s||^2 / (1 + ||s||^2) * s / ||s||.\n    sq_norm = (s * s).sum(dim=dim, keepdim=True)\n    scale = sq_norm / (1.0 + sq_norm)\n    return scale * s / torch.sqrt(sq_norm + eps)\n\ntorch.manual_seed(0)\nbatch = 2       # B\nn_in  = 6       # number of primary (lower) capsules\nn_out = 3       # number of digit (higher) capsules\nd_in  = 4       # primary capsule vector dim\nd_out = 8       # digit  capsule vector dim\n\n# Primary capsule outputs (already squashed upstream in a real net)\nu = squash(torch.randn(batch, n_in, d_in))\n\n# Transformation matrix: one W per (in, out) pair\nW = torch.randn(n_in, n_out, d_out, d_in) * 0.1\n\n# Prediction vectors u_hat_{j|i}: shape [B, n_in, n_out, d_out]\n# For each pair (i, j): u_hat = W_{ij} @ u_i\nu_hat = torch.einsum('iojd,bid->bioj', W, u)  # [B, n_in, n_out, d_out]\n\n# Raw logits b_ij start at zero, giving uniform coupling after softmax\nb = torch.zeros(batch, n_in, n_out)\n\nfor it in range(3):\n    # softmax over OUTPUT capsules so each i distributes its vote over all j\n    c = F.softmax(b, dim=2)                           # [B, n_in, n_out]\n    # weighted sum of predictions -> pre-squash digit capsules\n    s = (c.unsqueeze(-1) * u_hat).sum(dim=1)          # [B, n_out, d_out]\n    v = squash(s)                                     # digit capsules\n    # agreement: dot product between prediction and squashed output\n    agree = (u_hat * v.unsqueeze(1)).sum(dim=-1)      # [B, n_in, n_out]\n    b = b + agree\n    print(f'iter {it}: c[0] =\\n{c[0]}')\n\nprint('digit capsules v:', v.shape)\nprint('digit capsule lengths (probabilities):', v.norm(dim=-1))\n",
+  "annotations": [
+    {
+      "line_range": [1, 2],
+      "title": "Imports",
+      "explanation": "Only torch and F.softmax. Capsules are pure tensor algebra — no new layer types required."
+    },
+    {
+      "line_range": [4, 9],
+      "title": "Squash non-linearity",
+      "explanation": "squash(s) = (||s||^2 / (1 + ||s||^2)) * s / ||s||. This keeps the direction of s but compresses its length into [0, 1) so the length can be interpreted as a probability. It replaces ReLU/sigmoid in capsule networks."
+    },
+    {
+      "line_range": [11, 19],
+      "title": "Primary capsules",
+      "explanation": "We pretend a prior conv stage produced n_in=6 primary capsules per example, each a d_in=4 vector. A real network would reshape a conv feature map into [B, n_in, d_in] and squash; we just use random vectors."
+    },
+    {
+      "line_range": [21, 26],
+      "title": "Prediction vectors u_hat",
+      "explanation": "W has one d_out x d_in matrix per (primary, digit) pair. u_hat_{j|i} = W_{ij} @ u_i is primary capsule i's *vote* for what digit capsule j should output. The einsum produces all votes in one batched matmul."
+    },
+    {
+      "line_range": [28, 29],
+      "title": "Routing logits",
+      "explanation": "b_ij are unnormalized routing logits. Starting at zero means the first iteration uses uniform coupling (each primary distributes its vote equally across digits), before agreement kicks in."
+    },
+    {
+      "line_range": [31, 40],
+      "title": "Routing-by-agreement (3 iterations)",
+      "explanation": "Each iteration: (1) softmax over dim=2 so each primary's coupling coefficients sum to 1 across digits; (2) weight-sum predictions into s_j; (3) squash to get v_j; (4) measure agreement u_hat . v per pair; (5) add to b. Primaries whose prediction agrees with the consensus get their coupling boosted — the network 'routes' them to the winning digit."
+    },
+    {
+      "line_range": [42, 43],
+      "title": "Digit capsules as probabilities",
+      "explanation": "The final v is [B, n_out, d_out]. The L2 norm per digit is the predicted probability that digit class is present; the direction encodes instantiation parameters (pose, thickness, etc.). The class prediction is argmax over norms."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

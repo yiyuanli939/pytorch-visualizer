@@ -1,0 +1,66 @@
+{
+  "slug": "gan-original",
+  "title": "Original GAN (Goodfellow 2014)",
+  "description": "Two networks play a minimax game: a generator turns noise into samples, a discriminator tries to tell real from fake.",
+  "track": "gan",
+  "tags": ["gan", "generative", "minimax", "bce"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/gan/original/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/gan/original/__init__.py",
+    "paper_title": "Generative Adversarial Networks",
+    "paper_url": "https://arxiv.org/abs/1406.2661"
+  },
+  "estimated_minutes": 8,
+  "difficulty": "beginner",
+  "prerequisites": [],
+  "key_concepts": [
+    "Generator G maps noise z ~ p(z) to a data-shaped sample",
+    "Discriminator D outputs a logit for real-vs-fake",
+    "Minimax value V(D,G) = E[log D(x)] + E[log(1 - D(G(z)))]",
+    "In practice we use BCEWithLogitsLoss and the non-saturating generator loss -log D(G(z))"
+  ],
+  "learning_objectives": [
+    "Build toy G and D MLPs",
+    "Compute the two losses with BCEWithLogitsLoss",
+    "Run one generator and one discriminator update"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nbatch = 4\nz_dim = 8\nx_dim = 6\n\n# Generator: noise -> fake sample\nG = nn.Sequential(nn.Linear(z_dim, 16), nn.ReLU(), nn.Linear(16, x_dim))\n# Discriminator: sample -> single real/fake logit\nD = nn.Sequential(nn.Linear(x_dim, 16), nn.LeakyReLU(0.2), nn.Linear(16, 1))\n\nopt_g = torch.optim.Adam(G.parameters(), lr=1e-3)\nopt_d = torch.optim.Adam(D.parameters(), lr=1e-3)\nbce = nn.BCEWithLogitsLoss()\n\n# A fake \"real\" data distribution: Gaussian centered at 2\nreal = 2.0 + torch.randn(batch, x_dim)\n\n# ----- Discriminator step -----\nz = torch.randn(batch, z_dim)\nfake = G(z).detach()  # detach so grads don't flow into G\nd_real = D(real)\nd_fake = D(fake)\nloss_d = bce(d_real, torch.ones_like(d_real)) + bce(d_fake, torch.zeros_like(d_fake))\nopt_d.zero_grad(); loss_d.backward(); opt_d.step()\n\n# ----- Generator step (non-saturating) -----\nz = torch.randn(batch, z_dim)\nfake = G(z)\nd_fake = D(fake)\n# G wants D to classify fakes as real => label 1\nloss_g = bce(d_fake, torch.ones_like(d_fake))\nopt_g.zero_grad(); loss_g.backward(); opt_g.step()\n\nprint('loss_d', loss_d.item(), 'loss_g', loss_g.item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 8],
+      "title": "Setup",
+      "explanation": "We need just torch for a minimal GAN. The generator maps z_dim=8 noise to x_dim=6 samples; batch=4 keeps the run tiny."
+    },
+    {
+      "line_range": [10, 13],
+      "title": "Two tiny networks",
+      "explanation": "G and D are small MLPs. In the original GAN they can be anything differentiable; here MLPs let us focus on the loss dynamics, not the architecture."
+    },
+    {
+      "line_range": [15, 17],
+      "title": "Separate optimizers",
+      "explanation": "Each network has its own optimizer. This is essential: during a D-step we must not update G, and vice versa. Sharing an optimizer would scramble the minimax roles."
+    },
+    {
+      "line_range": [22, 29],
+      "title": "Discriminator update",
+      "explanation": "fake = G(z).detach() is the key line — detaching stops gradient flow into G during D's update. D is trained to output high logits for real samples (label 1) and low logits for fakes (label 0) via BCE-with-logits."
+    },
+    {
+      "line_range": [31, 37],
+      "title": "Non-saturating generator loss",
+      "explanation": "The paper's min log(1 - D(G(z))) saturates when D is confident — gradient vanishes. The standard fix (also in the paper) is to maximize log D(G(z)) instead, which is BCE with target=1 on the fake logits. This keeps G's gradient healthy early in training."
+    },
+    {
+      "line_range": [39, 39],
+      "title": "Why they converge (sometimes)",
+      "explanation": "At equilibrium D(x) = 0.5 everywhere, giving loss_d ~= 2 * log(2) ~= 1.39 and loss_g ~= log(2) ~= 0.69. If loss_d collapses to 0, D has won and G stops learning — a classic failure mode."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

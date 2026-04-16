@@ -1,0 +1,82 @@
+{
+  "slug": "graph-gat",
+  "title": "Graph Attention Networks (GAT)",
+  "description": "One message-passing step where each node attends over its graph neighbors via masked self-attention.",
+  "track": "graphs",
+  "tags": ["graph", "attention", "gnn", "message-passing"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/graphs/gat/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/graphs/gat/__init__.py",
+    "paper_title": "Graph Attention Networks",
+    "paper_url": "https://arxiv.org/abs/1710.10903"
+  },
+  "estimated_minutes": 9,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Node features are linearly projected then scored against each neighbor",
+    "A learnable attention vector a combines concatenated pairs via LeakyReLU",
+    "Non-edges are masked to -inf so softmax ignores them",
+    "Each node's new embedding is a weighted sum over its neighbors"
+  ],
+  "learning_objectives": [
+    "Build a tiny adjacency matrix and node-feature tensor",
+    "Compute pairwise attention logits e_ij for all node pairs",
+    "Mask non-edges and softmax over neighbors of each source node",
+    "Aggregate neighbor messages into updated node embeddings"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN, in_dim, out_dim = 4, 3, 5\n\n# Tiny graph: 4 nodes, self-loops + a few undirected edges\nadj = torch.tensor([[1, 1, 0, 1],\n                    [1, 1, 1, 0],\n                    [0, 1, 1, 1],\n                    [1, 0, 1, 1]], dtype=torch.bool)\n\n# Random node features h: [N, in_dim]\nh = torch.randn(N, in_dim)\n\n# Shared linear projection W and attention vector a (size 2*out_dim)\nW = nn.Linear(in_dim, out_dim, bias=False)\na = nn.Linear(2 * out_dim, 1, bias=False)\n\n# Project: g[i] = W h_i\ng = W(h)  # [N, out_dim]\n\n# Build all pairs (i, j) of transformed features\ng_i = g.unsqueeze(1).expand(N, N, out_dim)   # row i repeated across j\ng_j = g.unsqueeze(0).expand(N, N, out_dim)   # col j repeated across i\npairs = torch.cat([g_i, g_j], dim=-1)        # [N, N, 2*out_dim]\n\n# e_ij = LeakyReLU(a^T [g_i || g_j])\ne = F.leaky_relu(a(pairs).squeeze(-1), negative_slope=0.2)  # [N, N]\n\n# Mask non-edges to -inf so they are zero after softmax\ne = e.masked_fill(~adj, float('-inf'))\n\n# Softmax across neighbors j of each source i\nalpha = F.softmax(e, dim=1)  # [N, N]\n\n# Aggregate: h'_i = sum_j alpha_ij * g_j\nh_new = alpha @ g  # [N, out_dim]\n",
+  "annotations": [
+    {
+      "line_range": [1, 5],
+      "title": "Setup",
+      "explanation": "Four nodes, 3 input features, 5 output features. GAT only needs a node-feature matrix and a boolean adjacency mask."
+    },
+    {
+      "line_range": [7, 11],
+      "title": "Graph topology",
+      "explanation": "adj[i, j] = True iff j is a neighbor of i. Self-loops on the diagonal let a node attend to itself, which is standard in GAT."
+    },
+    {
+      "line_range": [13, 14],
+      "title": "Node features",
+      "explanation": "h is the [N, in_dim] input. In a real dataset these are Cora word vectors, molecule atom features, etc."
+    },
+    {
+      "line_range": [16, 21],
+      "title": "Shared parameters",
+      "explanation": "W projects every node into the same out_dim space. The single attention vector a scores concatenated pairs — this is what makes GAT lightweight compared to a full transformer."
+    },
+    {
+      "line_range": [23, 27],
+      "title": "Build all (i, j) pairs",
+      "explanation": "We expand g twice so pairs[i, j] = [g_i || g_j]. For a real sparse graph you would only materialize edges, but for a tiny dense demo the N x N tensor is fine."
+    },
+    {
+      "line_range": [29, 30],
+      "title": "Attention logits",
+      "explanation": "One linear layer + LeakyReLU turns each concatenated pair into a scalar score e_ij. This is the key GAT formula: e_ij = LeakyReLU(a^T [W h_i || W h_j])."
+    },
+    {
+      "line_range": [32, 33],
+      "title": "Mask non-edges",
+      "explanation": "Setting e_ij = -inf where there is no edge makes softmax assign exactly zero weight to non-neighbors. This is how graph structure enters the computation."
+    },
+    {
+      "line_range": [35, 36],
+      "title": "Neighbor softmax",
+      "explanation": "Softmax runs along dim=1 (the neighbor axis j), so each row sums to 1 over i's neighbors. alpha_ij is the attention from i to j."
+    },
+    {
+      "line_range": [38, 39],
+      "title": "Aggregate messages",
+      "explanation": "alpha @ g is the weighted sum of transformed neighbor features — one message-passing step. Stack multiple GAT layers to propagate information across more hops."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

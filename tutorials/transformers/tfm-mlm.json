@@ -1,0 +1,66 @@
+{
+  "slug": "tfm-mlm",
+  "title": "Masked Language Modeling (BERT)",
+  "description": "BERT's masking recipe: choose 15% of tokens, then replace 80% with [MASK], 10% with random, 10% unchanged.",
+  "track": "transformers",
+  "tags": ["pretraining", "bert", "mlm"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/mlm/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/mlm/__init__.py",
+    "paper_title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+    "paper_url": "https://arxiv.org/abs/1810.04805"
+  },
+  "estimated_minutes": 6,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Random 15% of positions are selected as prediction targets",
+    "Mix of [MASK], random token, and unchanged prevents train/test mismatch",
+    "Loss is computed only on selected positions (others are ignored)",
+    "Encoder is bidirectional - no causal mask"
+  ],
+  "learning_objectives": [
+    "Implement the 80/10/10 masking rule",
+    "Construct a target tensor that only supervises masked positions",
+    "See how the labels / inputs / targets line up"
+  ],
+  "code": "import torch\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nvocab = 50\nMASK_ID = vocab          # reserve id just above vocab for [MASK]\nIGNORE = -100            # F.cross_entropy ignores this target index\n\ndef mlm_mask(tokens, mask_prob=0.15):\n    # tokens: [B, T] int64\n    B, T = tokens.shape\n    rand = torch.rand(B, T)\n    selected = rand < mask_prob                              # 15% chosen\n\n    # Among selected, split 80/10/10.\n    subtype = torch.rand(B, T)\n    mask_to_mask_id = selected & (subtype < 0.8)\n    mask_to_random = selected & (subtype >= 0.8) & (subtype < 0.9)\n    mask_to_keep   = selected & (subtype >= 0.9)\n\n    inputs = tokens.clone()\n    inputs[mask_to_mask_id] = MASK_ID\n    inputs[mask_to_random] = torch.randint(0, vocab, (int(mask_to_random.sum().item()),))\n    # mask_to_keep: leave the original token in place.\n\n    targets = torch.full_like(tokens, IGNORE)\n    targets[selected] = tokens[selected]                     # supervise every selected pos\n\n    return inputs, targets, selected\n\nbatch, seq = 2, 16\ntokens = torch.randint(0, vocab, (batch, seq))\ninputs, targets, selected = mlm_mask(tokens)\n\nprint('original tokens[0]:', tokens[0].tolist())\nprint('masked   inputs[0]:', inputs[0].tolist())\nprint('targets (IGNORE = {}):'.format(IGNORE), targets[0].tolist())\nprint('num supervised positions:', selected.sum().item(), '/', batch * seq)\n\n# Dummy 'model' outputs random logits; we check the loss pipeline works.\nlogits = torch.randn(batch, seq, vocab + 1)   # +1 for the MASK id slot\nloss = F.cross_entropy(logits.view(-1, vocab + 1), targets.view(-1), ignore_index=IGNORE)\nprint('loss on selected positions:', loss.item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 8],
+      "title": "Reserved ids",
+      "explanation": "MASK_ID is a dedicated special token the model learns to 'fill in'. IGNORE=-100 is PyTorch's convention for cross_entropy's ignore_index - targets with this value contribute no gradient."
+    },
+    {
+      "line_range": [9, 13],
+      "title": "Pick 15% of positions",
+      "explanation": "A uniform random threshold gives an unbiased mask. The choice of 15% is empirical: too few and training is slow, too many and the model has too little context to condition on."
+    },
+    {
+      "line_range": [14, 19],
+      "title": "80/10/10 split",
+      "explanation": "Only 80% of the chosen positions are actually replaced with [MASK]. 10% get a random wrong token (stress-test for robustness), and 10% stay unchanged (prevents the model from assuming 'input = [MASK] implies prediction')."
+    },
+    {
+      "line_range": [21, 25],
+      "title": "Apply the three sub-masks",
+      "explanation": "Note that because the model never knows *which* selected positions were left unchanged vs replaced, it must predict the correct token for every supervised position - this avoids the distribution gap between pretraining and downstream fine-tuning where [MASK] tokens are absent."
+    },
+    {
+      "line_range": [27, 30],
+      "title": "Targets + ignore mask",
+      "explanation": "We supervise every selected position regardless of which sub-type it fell into. Non-selected positions get IGNORE so they contribute zero to the loss."
+    },
+    {
+      "line_range": [32, 40],
+      "title": "Sanity-check the loss pipeline",
+      "explanation": "Random logits give loss ~= log(vocab+1). If you forget ignore_index, the loss collapses toward uniform over all positions - a common bug when porting MLM code."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

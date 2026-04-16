@@ -1,0 +1,71 @@
+{
+  "slug": "rwkv-time-mix",
+  "title": "RWKV Time-Mixing (WKV) Block",
+  "description": "RWKV's attention replacement: a linear-time recurrence that maintains running weighted sums via numerically stable max-subtraction, reproducing softmax-attention behavior with O(T) cost.",
+  "track": "rwkv",
+  "tags": ["rwkv", "attention-alternative", "linear-attention", "recurrence"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/rwkv/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/rwkv/__init__.py",
+    "paper_title": "RWKV: Reinventing RNNs for the Transformer Era",
+    "paper_url": "https://arxiv.org/abs/2305.13048"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "advanced",
+  "prerequisites": ["rwkv-channel-mix"],
+  "key_concepts": [
+    "WKV is a streaming exponential-moving-average of values weighted by exp(k)",
+    "time_decay < 0 creates exponential forgetting of past k,v pairs per channel",
+    "time_first boosts the current token (analog of the diagonal in self-attention)",
+    "max-subtraction trick: tracking max_state keeps the exponentials from overflowing"
+  ],
+  "learning_objectives": [
+    "Step through the WKV recurrence for a tiny sequence",
+    "Maintain num_state, den_state, max_state safely across timesteps",
+    "See how gated output = sigmoid(r) * wkv replaces softmax(QK^T)V"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\nbatch, seq_len, n_embd = 1, 4, 8\n\nk_proj = nn.Linear(n_embd, n_embd, bias=False)\nv_proj = nn.Linear(n_embd, n_embd, bias=False)\nr_proj = nn.Linear(n_embd, n_embd, bias=False)\n\n# Learned in reality; here random. time_decay < 0 after -exp().\ntime_decay_raw = torch.randn(n_embd)\ntime_first     = torch.randn(n_embd)\ntime_decay     = -torch.exp(time_decay_raw)\n\nx = torch.randn(batch, seq_len, n_embd)\n# Skip the time-mix interpolation for brevity; assume r, k, v are already mixed.\nr, k, v = r_proj(x), k_proj(x), v_proj(x)\n\n# Streaming state, one per channel.\nnum_state = torch.zeros(batch, n_embd)\nden_state = torch.zeros(batch, n_embd)\nmax_state = torch.full((batch, n_embd), -1e38)\n\noutput = torch.zeros_like(v)\nfor t in range(seq_len):\n    kt, vt = k[:, t], v[:, t]\n\n    # Output uses time_first to foreground the current token.\n    m_out = torch.maximum(max_state, kt + time_first)\n    e1 = torch.exp(max_state - m_out)\n    e2 = torch.exp(kt + time_first - m_out)\n    output[:, t] = (e1 * num_state + e2 * vt) / (e1 * den_state + e2)\n\n    # State update uses time_decay; old state is attenuated each step.\n    m_state = torch.maximum(max_state + time_decay, kt)\n    e1 = torch.exp(max_state + time_decay - m_state)\n    e2 = torch.exp(kt - m_state)\n    num_state = e1 * num_state + e2 * vt\n    den_state = e1 * den_state + e2\n    max_state = m_state\n\nrwkv = torch.sigmoid(r) * output\nprint(rwkv.shape)\n",
+  "annotations": [
+    {
+      "line_range": [1, 9],
+      "title": "Setup and projections",
+      "explanation": "Three projections r, k, v parallel QKV in attention — but here nothing is pairwise; the sequence is processed as a stream."
+    },
+    {
+      "line_range": [11, 14],
+      "title": "time_decay and time_first",
+      "explanation": "time_decay = -exp(raw) is strictly negative, so at each step old state is multiplied by exp(decay) < 1 and fades. time_first is a per-channel bonus applied *only* when the current token is read out, playing the role of the attention diagonal."
+    },
+    {
+      "line_range": [16, 18],
+      "title": "Inputs and pretend-mix",
+      "explanation": "In the full block you would first apply the time_mix interpolation shown in the channel-mix tutorial. Skipping it here keeps the focus on the WKV recurrence itself."
+    },
+    {
+      "line_range": [20, 23],
+      "title": "Streaming state",
+      "explanation": "num_state and den_state are the running numerator and denominator of the weighted-sum attention. max_state tracks the running max of log-weights so we can subtract it before exp() — the log-sum-exp trick, but streaming."
+    },
+    {
+      "line_range": [26, 32],
+      "title": "Per-step output",
+      "explanation": "output_t = (sum_{i<t} exp(k_i + decayed) * v_i + exp(k_t + time_first) * v_t) / (same denom). Both terms are rescaled by subtracting m_out so neither exp overflows. The first_term uses *time_first*, not time_decay, because the current token isn't decayed."
+    },
+    {
+      "line_range": [34, 40],
+      "title": "Per-step state update",
+      "explanation": "After emitting the output we fold the current (k_t, v_t) into the state with time_decay applied to the old state. The new max_state is the bigger of (old_max + decay) and k_t, keeping the invariant that exp(log-weight - max_state) <= 1."
+    },
+    {
+      "line_range": [42, 44],
+      "title": "Receptance gate",
+      "explanation": "Final output is sigmoid(r) ⊙ wkv, the R-gate of RWKV. Replacing softmax-attention with this streaming kernel is what makes RWKV run with O(T) compute and constant memory at inference."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

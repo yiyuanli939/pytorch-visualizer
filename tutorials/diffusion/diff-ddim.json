@@ -1,0 +1,66 @@
+{
+  "slug": "diff-ddim",
+  "title": "DDIM — Deterministic, Accelerated Sampling",
+  "description": "A non-Markovian sampler that uses the same trained noise-prediction model as DDPM but allows far fewer steps and optional full determinism.",
+  "track": "diffusion",
+  "tags": ["diffusion", "ddim", "sampling", "non-markovian"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/diffusion/stable_diffusion/sampler/ddim.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/diffusion/stable_diffusion/sampler/ddim.py",
+    "paper_title": "Denoising Diffusion Implicit Models",
+    "paper_url": "https://arxiv.org/abs/2010.02502"
+  },
+  "estimated_minutes": 9,
+  "difficulty": "intermediate",
+  "prerequisites": ["diff-ddpm"],
+  "key_concepts": [
+    "Sample on a sub-sequence tau of the original 1..T schedule",
+    "Predict x_0 from x_t via x_t - sqrt(1-alpha_bar) * eps_hat, then renormalize",
+    "eta controls stochasticity: eta=0 is fully deterministic, eta=1 recovers DDPM",
+    "Same trained eps_theta — no retraining needed"
+  ],
+  "learning_objectives": [
+    "Subsample the timestep schedule",
+    "Implement the DDIM update equation",
+    "Toggle eta to see deterministic vs stochastic behavior"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\nT = 100        # original schedule\nbatch = 2\ndim = 8\neta = 0.0      # 0 = deterministic, 1 = DDPM-equivalent\nS = 10         # DDIM steps (<< T)\n\n# Reuse a DDPM-style schedule\nbeta = torch.linspace(1e-4, 0.02, T)\nalpha = 1.0 - beta\nalpha_bar = torch.cumprod(alpha, dim=0)\n\n# Sub-sequence tau: evenly spaced indices from T-1 down to 0\ntau = torch.linspace(T - 1, 0, S).long()   # e.g. [99, 88, 77, ..., 0]\n\n# Dummy noise-predictor (constant output shape is all we need for the demo)\nclass EpsModel(nn.Module):\n    def __init__(self, d):\n        super().__init__()\n        self.net = nn.Linear(d + 1, d)\n    def forward(self, x, t):\n        return self.net(torch.cat([x, t.float().unsqueeze(-1) / T], dim=-1))\n\neps_model = EpsModel(dim)\n\n# Start from pure noise\nx = torch.randn(batch, dim)\n\nfor i in range(S - 1):\n    t_now  = tau[i]\n    t_next = tau[i + 1]\n    t_batch = torch.full((batch,), t_now.item(), dtype=torch.long)\n    with torch.no_grad():\n        eps_hat = eps_model(x, t_batch)\n\n    a_now  = alpha_bar[t_now]\n    a_next = alpha_bar[t_next]\n\n    # 1. Predict x_0 directly from x_t and eps_hat\n    x0_pred = (x - (1 - a_now).sqrt() * eps_hat) / a_now.sqrt()\n\n    # 2. sigma_t controls stochasticity (eta=0 => sigma=0 => deterministic)\n    sigma = eta * ((1 - a_next) / (1 - a_now)).sqrt() * (1 - a_now / a_next).sqrt()\n\n    # 3. Direction pointing to x_t (noise component, scaled)\n    dir_xt = (1 - a_next - sigma ** 2).clamp(min=0).sqrt() * eps_hat\n\n    # 4. DDIM update\n    noise = torch.randn_like(x) if eta > 0 else 0.0\n    x = a_next.sqrt() * x0_pred + dir_xt + sigma * noise\n\nprint('final x shape:', tuple(x.shape))\nprint('first 4 values:', x[0, :4].tolist())\n",
+  "annotations": [
+    {
+      "line_range": [1, 14],
+      "title": "Same schedule, same model",
+      "explanation": "DDIM does NOT require a different training objective — it reuses any model trained with DDPM's noise-prediction loss. Only the sampler changes."
+    },
+    {
+      "line_range": [16, 17],
+      "title": "Sub-sequence tau",
+      "explanation": "We pick S=10 timesteps out of T=100 — a 10x speedup at inference. The paper shows generation quality is nearly preserved down to ~50 steps, and remains usable at 10-20. The key is that DDIM's update is well-defined on ANY monotone sub-sequence of [0, T-1]."
+    },
+    {
+      "line_range": [41, 42],
+      "title": "Predict x_0 explicitly",
+      "explanation": "DDIM's cleanest intuition: at every step invert the forward equation to get x_0_pred. If the model were perfect we'd be done in one step. DDIM iteratively refines this x_0 estimate by adding back noise at progressively smaller scales."
+    },
+    {
+      "line_range": [44, 45],
+      "title": "Eta controls stochasticity",
+      "explanation": "sigma = eta * DDPM-stochasticity-term. eta=0 makes the sampler a deterministic ODE-like integrator — the same initial x_T always maps to the same x_0. eta=1 recovers the original DDPM noise schedule exactly."
+    },
+    {
+      "line_range": [47, 48],
+      "title": "Direction to x_t",
+      "explanation": "This term encodes 'how much noise should remain at the next timestep'. When sigma=0 (deterministic) it absorbs the full remaining noise budget via sqrt(1-alpha_next) * eps_hat — no random draw, but the result is still noisy at the scale appropriate for t_next."
+    },
+    {
+      "line_range": [50, 52],
+      "title": "The whole update",
+      "explanation": "x_next = sqrt(alpha_next) * x0_pred + dir_xt + sigma * noise. Read it as: 'signal toward x0_pred, plus a directed-noise component, plus optional stochastic kick'. That is the full DDIM sampler — ~5 lines compared to DDPM's per-step Gaussian."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

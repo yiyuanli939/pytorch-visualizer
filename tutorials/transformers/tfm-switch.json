@@ -1,0 +1,71 @@
+{
+  "slug": "tfm-switch",
+  "title": "Switch Transformer: Top-1 MoE Routing",
+  "description": "Route each token to exactly one expert FFN, trading FLOPs for parameters while keeping per-token compute cheap.",
+  "track": "transformers",
+  "tags": ["moe", "sparse", "switch-transformer"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/switch/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/switch/__init__.py",
+    "paper_title": "Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity",
+    "paper_url": "https://arxiv.org/abs/2101.03961"
+  },
+  "estimated_minutes": 9,
+  "difficulty": "advanced",
+  "prerequisites": ["tfm-feed-forward"],
+  "key_concepts": [
+    "Router: a Linear + softmax assigns each token a single expert (top-1)",
+    "Only the chosen expert's FFN runs for each token",
+    "Routing weight multiplies the expert output (preserves differentiability through routing)",
+    "Auxiliary load-balancing loss encourages uniform expert usage"
+  ],
+  "learning_objectives": [
+    "Implement a top-1 softmax router",
+    "Dispatch tokens to per-expert FFNs and gather results",
+    "Compute the auxiliary load-balancing loss"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass SwitchFFN(nn.Module):\n    def __init__(self, d_model, d_ff, n_experts):\n        super().__init__()\n        self.router = nn.Linear(d_model, n_experts, bias=False)\n        self.experts = nn.ModuleList([\n            nn.Sequential(nn.Linear(d_model, d_ff), nn.GELU(), nn.Linear(d_ff, d_model))\n            for _ in range(n_experts)\n        ])\n        self.n_experts = n_experts\n\n    def forward(self, x):\n        # x: [B, T, d] -> [N, d] where N = B*T\n        shape = x.shape\n        x_flat = x.view(-1, shape[-1])\n        N = x_flat.size(0)\n\n        # Routing probabilities: softmax over experts.\n        logits = self.router(x_flat)                 # [N, E]\n        probs = F.softmax(logits, dim=-1)\n        top1_prob, top1_idx = probs.max(dim=-1)      # [N], [N]\n\n        # Dispatch: run expert e only on tokens assigned to it.\n        out = torch.zeros_like(x_flat)\n        for e, expert in enumerate(self.experts):\n            mask = (top1_idx == e)\n            if mask.any():\n                # Scale by the router's confidence so gradients flow through routing.\n                out[mask] = top1_prob[mask, None] * expert(x_flat[mask])\n\n        # Load-balancing auxiliary loss (Switch paper eq. 4):\n        # L_aux = E * sum_e (f_e * P_e)\n        # f_e = fraction of tokens routed to expert e\n        # P_e = mean router probability for expert e (over all tokens)\n        f = torch.zeros(self.n_experts).scatter_add_(\n            0, top1_idx, torch.ones_like(top1_idx, dtype=torch.float)) / N\n        P = probs.mean(dim=0)\n        aux_loss = self.n_experts * (f * P).sum()\n\n        return out.view(shape), aux_loss\n\nbatch, seq, d_model, d_ff, n_experts = 1, 12, 16, 32, 4\nmoe = SwitchFFN(d_model, d_ff, n_experts)\nx = torch.randn(batch, seq, d_model)\ny, aux = moe(x)\n\n_, top1_idx = F.softmax(moe.router(x.view(-1, d_model)), dim=-1).max(dim=-1)\nprint('expert assignment:', top1_idx.tolist())\nprint('output shape     :', y.shape)\nprint('aux loss         :', aux.item(), '   (uniform ideal =', n_experts * (1.0/n_experts)**2 * n_experts, ')')\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Imports",
+      "explanation": "No external MoE library - everything is nn.Linear, ModuleList, and a couple of boolean masks."
+    },
+    {
+      "line_range": [5, 13],
+      "title": "Router + expert bank",
+      "explanation": "router projects each token to n_experts logits. Each expert is an independent FFN; they do not share parameters. In real Switch, n_experts can be thousands."
+    },
+    {
+      "line_range": [15, 24],
+      "title": "Top-1 routing",
+      "explanation": "We softmax the router logits across experts and take the argmax. The softmax probability is kept as top1_prob because we multiply the expert output by it - this makes the routing differentiable even though only one expert runs."
+    },
+    {
+      "line_range": [26, 32],
+      "title": "Dispatch and gather",
+      "explanation": "A boolean mask pulls the tokens assigned to each expert. Multiplying by top1_prob preserves gradient flow through the router. In practice this is done with gather/scatter or all-to-all collectives for TPU/GPU efficiency."
+    },
+    {
+      "line_range": [34, 41],
+      "title": "Load-balancing auxiliary loss",
+      "explanation": "Encourages uniform expert usage. f_e is the empirical fraction of tokens routed to expert e; P_e is the mean router probability for e. The product is minimised when both are 1/E - that is, load is uniform."
+    },
+    {
+      "line_range": [43, 44],
+      "title": "Return route",
+      "explanation": "Reshape back to [B, T, d]. The caller adds aux_loss to its main objective with a small coefficient (0.01 in the paper)."
+    },
+    {
+      "line_range": [46, 52],
+      "title": "Inspect the routing",
+      "explanation": "Printing the assignment shows whether tokens are spread across experts or collapse onto one. At init the router is roughly random; training shapes the assignment into specialists."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

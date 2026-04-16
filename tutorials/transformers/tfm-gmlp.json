@@ -1,0 +1,66 @@
+{
+  "slug": "tfm-gmlp",
+  "title": "gMLP: Spatial Gating Unit",
+  "description": "Replace attention with a spatial gating unit that mixes tokens via a learned linear projection along the sequence axis.",
+  "track": "transformers",
+  "tags": ["attention-free", "mlp", "gmlp"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/gmlp/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/gmlp/__init__.py",
+    "paper_title": "Pay Attention to MLPs",
+    "paper_url": "https://arxiv.org/abs/2105.08050"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-feed-forward"],
+  "key_concepts": [
+    "Split the expanded FFN activations into two halves (u, v) along the channel dim",
+    "Apply a learned linear transform along the *sequence* dim to v",
+    "Gate: output = u * f(v) - elementwise multiply the two halves",
+    "No softmax and no Q/K/V - token mixing comes purely from the sequence-axis weight matrix"
+  ],
+  "learning_objectives": [
+    "Implement a spatial gating unit in PyTorch",
+    "Understand how a weight matrix along the sequence axis replaces attention",
+    "Observe that gMLP mixes positions but is permutation-sensitive (learns absolute positions)"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass SpatialGatingUnit(nn.Module):\n    def __init__(self, d_ffn, seq_len):\n        super().__init__()\n        assert d_ffn % 2 == 0\n        self.half = d_ffn // 2\n        self.norm = nn.LayerNorm(self.half)\n        # Key component: linear transform across the SEQUENCE axis.\n        self.spatial_proj = nn.Linear(seq_len, seq_len)\n        # Paper: initialise near identity to keep training stable.\n        nn.init.zeros_(self.spatial_proj.weight)\n        nn.init.ones_(self.spatial_proj.bias)\n\n    def forward(self, x):\n        # x: [B, T, d_ffn]\n        u, v = x.chunk(2, dim=-1)             # [B, T, half]\n        v = self.norm(v)\n        # Transpose so the sequence dim becomes the 'feature' axis for the linear.\n        v = self.spatial_proj(v.transpose(-2, -1)).transpose(-2, -1)\n        return u * v\n\nclass gMLPBlock(nn.Module):\n    def __init__(self, d_model, d_ffn, seq_len):\n        super().__init__()\n        self.norm = nn.LayerNorm(d_model)\n        self.proj_in = nn.Linear(d_model, d_ffn)\n        self.sgu = SpatialGatingUnit(d_ffn, seq_len)\n        self.proj_out = nn.Linear(d_ffn // 2, d_model)\n\n    def forward(self, x):\n        h = self.norm(x)\n        h = F.gelu(self.proj_in(h))          # [B, T, d_ffn]\n        h = self.sgu(h)                      # [B, T, d_ffn/2]\n        return x + self.proj_out(h)\n\nbatch, seq, d_model, d_ffn = 1, 8, 16, 64\nblock = gMLPBlock(d_model, d_ffn, seq)\nx = torch.randn(batch, seq, d_model)\ny = block(x)\n\nprint('input shape :', x.shape)\nprint('output shape:', y.shape)\nprint('spatial_proj weight shape:', block.sgu.spatial_proj.weight.shape)\nprint('params in block:', sum(p.numel() for p in block.parameters()))\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Imports",
+      "explanation": "No attention, no softmax - everything is a linear layer, a LayerNorm, or an elementwise product."
+    },
+    {
+      "line_range": [5, 15],
+      "title": "Spatial gating unit",
+      "explanation": "spatial_proj is a [seq_len, seq_len] linear operating along the time axis. Zero weights plus one bias at init means the sgu starts as an identity-like mix, which the paper found essential for stability - otherwise the network destroys information early in training."
+    },
+    {
+      "line_range": [17, 23],
+      "title": "Channel split + token mix",
+      "explanation": "Chunk the hidden activations into (u, v). We LayerNorm v, then re-project it along the sequence axis - the only place information from other positions can enter. Finally multiply elementwise with u."
+    },
+    {
+      "line_range": [25, 31],
+      "title": "Block wiring",
+      "explanation": "gMLP keeps the classic transformer block shape: LN -> expand -> mix -> contract, wrapped in a residual. The only structural change is that the 'mix' step is the SGU instead of attention."
+    },
+    {
+      "line_range": [33, 38],
+      "title": "Forward pass",
+      "explanation": "Per-token projection to d_ffn, GELU non-linearity, spatial gate, then back to d_model. Because spatial_proj has fixed seq_len, gMLP is not trivially length-extrapolating - it specialises to its training seq length."
+    },
+    {
+      "line_range": [40, 47],
+      "title": "Inspect",
+      "explanation": "The [seq_len, seq_len] weight matrix is the learned replacement for the attention pattern - except it is data-independent. This is what makes gMLP fast but less flexible than attention when content-dependent mixing matters."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

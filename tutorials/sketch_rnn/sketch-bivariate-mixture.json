@@ -1,0 +1,71 @@
+{
+  "slug": "sketch-bivariate-mixture",
+  "title": "Sketch-RNN Bivariate Gaussian Mixture Decoder",
+  "description": "Sketch-RNN decodes each stroke step as a mixture of bivariate Gaussians over (dx, dy) plus a categorical pen state, trained by log-likelihood.",
+  "track": "sketch_rnn",
+  "tags": ["generative", "mixture-density-network", "vae", "sequence-modeling"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/sketch_rnn/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/sketch_rnn/__init__.py",
+    "paper_title": "A Neural Representation of Sketch Drawings",
+    "paper_url": "https://arxiv.org/abs/1704.03477"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "advanced",
+  "prerequisites": ["lstm-cell"],
+  "key_concepts": [
+    "One Linear produces 6*M outputs, split into pi, mu_x, mu_y, sigma_x, sigma_y, rho_xy",
+    "Activations enforce constraints: exp on sigmas for positivity, tanh on rho for |rho|<1",
+    "A 2x2 covariance is built from (sigma_x, sigma_y, rho) rather than Cholesky-parameterized",
+    "Loss = -log sum_m pi_m * N((dx,dy) | mu_m, Sigma_m): MDN log-likelihood"
+  ],
+  "learning_objectives": [
+    "Split the decoder's linear output into six stroke distribution parameters",
+    "Build a MultivariateNormal with the per-mixture covariance",
+    "Compute the mixture-of-Gaussians log-likelihood of a target stroke displacement"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\nbatch, seq_len, dec_hidden, n_mix = 2, 4, 16, 3\n\n# Decoder trunk (a pretend LSTM output) and the mixture head.\nhidden = torch.randn(batch, seq_len, dec_hidden)\nmixtures = nn.Linear(dec_hidden, 6 * n_mix)\n\n# Split along the last dim into 6 chunks, each of size n_mix.\npi_logits, mu_x, mu_y, sigma_x, sigma_y, rho_xy = \\\n    torch.split(mixtures(hidden), n_mix, dim=-1)\n\n# Constrain to valid distribution parameters.\nsigma_x = torch.exp(sigma_x)      # > 0\nsigma_y = torch.exp(sigma_y)      # > 0\nrho_xy  = torch.tanh(rho_xy)      # in (-1, 1)\n\n# Assemble 2x2 covariance per (batch, time, mixture).\nvar_x  = sigma_x * sigma_x\nvar_y  = sigma_y * sigma_y\ncov_xy = rho_xy * sigma_x * sigma_y\ncov = torch.stack([var_x, cov_xy, cov_xy, var_y], dim=-1)\ncov = cov.view(*sigma_x.shape, 2, 2)\n\nmean = torch.stack([mu_x, mu_y], dim=-1)   # [B, T, M, 2]\n\nmix_normal  = torch.distributions.MultivariateNormal(mean, covariance_matrix=cov)\ncat_weights = torch.distributions.Categorical(logits=pi_logits)\n\n# Pretend target stroke displacements (dx, dy), broadcast across mixtures.\ntarget_xy = torch.randn(batch, seq_len, 2)\nxy = target_xy.unsqueeze(-2).expand(-1, -1, n_mix, -1)\n\n# Mixture density: p = sum_m pi_m * N(xy | mu_m, Sigma_m).\nprobs  = torch.sum(cat_weights.probs * torch.exp(mix_normal.log_prob(xy)), dim=-1)\nloss_stroke = -torch.mean(torch.log(1e-5 + probs))\nprint(loss_stroke.item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 9],
+      "title": "Setup",
+      "explanation": "n_mix is M, the number of Gaussian components. A realistic Sketch-RNN uses M=20; here M=3 keeps the printouts manageable. 'hidden' stands in for the decoder LSTM's per-step output."
+    },
+    {
+      "line_range": [11, 13],
+      "title": "One projection, six streams",
+      "explanation": "A single Linear -> 6*M outputs is split into the six per-component stroke parameters. Sharing the projection lets the decoder learn correlations between which component to pick and where it puts its mean."
+    },
+    {
+      "line_range": [15, 18],
+      "title": "Parameter constraints",
+      "explanation": "Sigmas must be positive so we push them through exp; rho must be in (-1, 1) so we use tanh. Pi logits stay unconstrained because the Categorical handles softmax internally."
+    },
+    {
+      "line_range": [20, 26],
+      "title": "Build the 2x2 covariance",
+      "explanation": "Covariance is [[var_x, rho*sx*sy],[rho*sx*sy, var_y]]. Flattening to 4 entries then reshaping to (..., 2, 2) is how MultivariateNormal expects it. Because |rho|<1, the matrix is always positive-definite."
+    },
+    {
+      "line_range": [28, 30],
+      "title": "Two distributions",
+      "explanation": "MultivariateNormal gives N(mu, Sigma) per mixture component; Categorical gives the mixture weights from pi_logits. Together they form the mixture density network output."
+    },
+    {
+      "line_range": [32, 35],
+      "title": "Broadcast the target across mixtures",
+      "explanation": "Target (dx, dy) is copied M times along a new 'mixture' axis so each component can independently score the same observation. Shape becomes [B, T, M, 2], matching mean."
+    },
+    {
+      "line_range": [37, 39],
+      "title": "Mixture log-likelihood",
+      "explanation": "probs_t = sum_m pi_m * exp(log N(xy | mu_m, Sigma_m)). We take -mean(log probs) as the stroke reconstruction loss. The 1e-5 floor protects the log from a vanishing mixture density. A real Sketch-RNN adds a cross-entropy pen-state term alongside this."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

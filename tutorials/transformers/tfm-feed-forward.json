@@ -1,0 +1,66 @@
+{
+  "slug": "tfm-feed-forward",
+  "title": "Position-wise Feed-Forward Network",
+  "description": "The per-token 2-layer MLP that sits after attention in every transformer block.",
+  "track": "transformers",
+  "tags": ["feed-forward", "mlp", "transformer"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/feed_forward.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/feed_forward.py",
+    "paper_title": "Attention Is All You Need",
+    "paper_url": "https://arxiv.org/abs/1706.03762"
+  },
+  "estimated_minutes": 5,
+  "difficulty": "beginner",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Two linear layers with a non-linearity: d_model -> d_ff -> d_model",
+    "d_ff is typically 4x d_model; this MLP holds most of a transformer's parameters",
+    "Applied independently per position (no token mixing)",
+    "Dropout is conventionally placed after the activation"
+  ],
+  "learning_objectives": [
+    "Write a position-wise FFN as a drop-in nn.Module",
+    "Understand why it has no sequence-axis interaction",
+    "Compare activation choices (ReLU vs GELU)"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass FeedForward(nn.Module):\n    def __init__(self, d_model, d_ff, dropout=0.1, activation=F.relu):\n        super().__init__()\n        self.fc1 = nn.Linear(d_model, d_ff)\n        self.fc2 = nn.Linear(d_ff, d_model)\n        self.drop = nn.Dropout(dropout)\n        self.act = activation\n\n    def forward(self, x):\n        # x: [batch, seq, d_model]. Every position is processed independently.\n        h = self.act(self.fc1(x))\n        h = self.drop(h)\n        return self.fc2(h)\n\nd_model, d_ff, seq, batch = 16, 64, 8, 2\nffn_relu = FeedForward(d_model, d_ff, dropout=0.0, activation=F.relu)\nffn_gelu = FeedForward(d_model, d_ff, dropout=0.0, activation=F.gelu)\n\nx = torch.randn(batch, seq, d_model)\ny_relu = ffn_relu(x)\ny_gelu = ffn_gelu(x)\n\n# Per-token independence: permuting tokens permutes outputs identically.\nperm = torch.randperm(seq)\nassert torch.allclose(ffn_relu(x[:, perm]), y_relu[:, perm], atol=1e-5)\n\nprint('input shape ', x.shape)\nprint('output shape', y_relu.shape)\nprint('param count (one FFN):', sum(p.numel() for p in ffn_relu.parameters()))\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Imports",
+      "explanation": "Nothing exotic. F.relu and F.gelu are both activation functions available without any extra state."
+    },
+    {
+      "line_range": [5, 11],
+      "title": "Two-layer MLP",
+      "explanation": "fc1 projects up to d_ff (typically 4x d_model), and fc2 projects back down. The expansion gives the non-linearity enough room to compute richer functions than a single linear layer."
+    },
+    {
+      "line_range": [13, 17],
+      "title": "Forward pass",
+      "explanation": "x has a sequence axis but this module never mixes across it - each position is transformed in isolation. All token interaction happens in the attention layer; the FFN is the per-position 'compute' step."
+    },
+    {
+      "line_range": [19, 25],
+      "title": "Instantiate two variants",
+      "explanation": "The original paper used ReLU; modern models (BERT, GPT-2+) use GELU. Swapping the activation is a one-line change because the FFN structure is identical."
+    },
+    {
+      "line_range": [27, 29],
+      "title": "Permutation-equivariance test",
+      "explanation": "Because the FFN is token-independent, shuffling input tokens produces a correspondingly shuffled output. This property is what makes the FFN cheap to parallelise across the sequence axis."
+    },
+    {
+      "line_range": [31, 33],
+      "title": "Parameter accounting",
+      "explanation": "With d_ff = 4 * d_model, the FFN has about 8 * d_model^2 parameters - usually more than the attention block. Most of a transformer's weights live here."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

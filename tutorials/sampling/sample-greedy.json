@@ -1,0 +1,60 @@
+{
+  "slug": "sample-greedy",
+  "title": "Greedy Sampling",
+  "description": "Pick the single highest-probability token at every step. Deterministic, cheap, and often the baseline to beat.",
+  "track": "sampling",
+  "tags": ["sampling", "decoding", "language-models"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/sampling/greedy.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/sampling/greedy.py",
+    "paper_title": "Greedy Decoding (baseline)",
+    "paper_url": "https://en.wikipedia.org/wiki/Beam_search#Greedy_decoding"
+  },
+  "estimated_minutes": 4,
+  "difficulty": "beginner",
+  "prerequisites": [],
+  "key_concepts": [
+    "Greedy decoding is argmax over the model's next-token distribution at each step",
+    "It is deterministic given the model, so two runs produce the same output",
+    "Because it commits to the local max, it can miss sequences whose first token has low prob but whose overall likelihood is higher"
+  ],
+  "learning_objectives": [
+    "Convert raw logits to a greedy token choice",
+    "Generate an autoregressive sequence with argmax decoding",
+    "See why greedy can get stuck in repetition loops"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nvocab_size, hidden, seq_len = 10, 8, 6\n\n# Toy LM: embed -> linear -> logits over next token\nclass ToyLM(nn.Module):\n    def __init__(self):\n        super().__init__()\n        self.emb = nn.Embedding(vocab_size, hidden)\n        self.head = nn.Linear(hidden, vocab_size)\n    def forward(self, tokens):\n        return self.head(self.emb(tokens))\n\nlm = ToyLM()\n\n# Start with a 1-token prompt, generate seq_len more greedily\nprompt = torch.tensor([[3]])  # shape [batch=1, seq=1]\ntokens = prompt\nfor _ in range(seq_len):\n    logits = lm(tokens)                 # [1, t, V]\n    last_logits = logits[:, -1, :]      # distribution for the next token only\n    # --- Greedy step: pick the single highest-scoring token ---\n    next_tok = last_logits.argmax(dim=-1, keepdim=True)  # [1, 1]\n    tokens = torch.cat([tokens, next_tok], dim=1)\n\nprint('greedy sequence:', tokens.squeeze().tolist())\n\n# Sanity check: softmax on the final step -- greedy picked the mode\nprobs = F.softmax(last_logits, dim=-1)\nassert probs.argmax(-1).item() == next_tok.item()\n",
+  "annotations": [
+    {
+      "line_range": [1, 6],
+      "title": "Setup",
+      "explanation": "Tiny vocab of 10, hidden size 8, generate 6 new tokens. Greedy works for any vocab size \u2014 the logic is just argmax."
+    },
+    {
+      "line_range": [8, 17],
+      "title": "A throwaway language model",
+      "explanation": "Embedding + linear head is the minimal next-token predictor. In a real LM this is replaced by a transformer, but the sampling logic below is architecture-agnostic."
+    },
+    {
+      "line_range": [19, 21],
+      "title": "Start with a single prompt token",
+      "explanation": "We will extend this tensor one token at a time, feeding the full context back in each step. This is the generic autoregressive generation loop."
+    },
+    {
+      "line_range": [22, 27],
+      "title": "The greedy step itself",
+      "explanation": "Only the last position's logits matter for the next token. argmax over the vocab dim picks the single most likely token \u2014 no temperature, no sampling, no randomness. This is what 'greedy' means."
+    },
+    {
+      "line_range": [29, 33],
+      "title": "Note the failure mode",
+      "explanation": "Because argmax is deterministic and context-dependent only through the model, greedy decoding often loops: once it picks a common token, the LM may assign that same token the highest prob next step. Temperature/top-k/nucleus sampling exist to fix exactly this."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,75 @@
+{
+  "slug": "act-fta",
+  "title": "Fuzzy Tiling Activations (FTA)",
+  "description": "Turn one scalar into a sparse vector of soft bin memberships, giving tiled-code precision with non-zero gradients everywhere.",
+  "track": "activations",
+  "tags": ["activation", "fta", "sparse", "tiling"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/activations/fta/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/activations/fta/__init__.py",
+    "paper_title": "Fuzzy Tiling Activations: A Simple Approach to Learning Sparse Representations Online",
+    "paper_url": "https://arxiv.org/abs/1911.08068"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "intermediate",
+  "prerequisites": [],
+  "key_concepts": [
+    "A tile vector c = (l, l+delta, ..., u-delta) covers the input range in bins of width delta",
+    "Soft membership phi(z) = 1 - I_eta(max(c - z, 0) + max(z - delta - c, 0)) — smooth 0..1 around each bin",
+    "Output is a [..., n_bins] sparse vector; eta controls how wide each bin's fuzzy shoulder is"
+  ],
+  "learning_objectives": [
+    "Tile the real line and encode a scalar as a membership vector",
+    "See that most entries are zero (sparse) but gradients still exist on the active bins",
+    "Vary eta to control the softness of the bin boundaries"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\n\nclass FTA(nn.Module):\n    def __init__(self, lower, upper, delta, eta):\n        super().__init__()\n        # Bin centers c: shape [n_bins]\n        self.register_buffer('c', torch.arange(lower, upper, delta))\n        self.delta = delta\n        self.eta = eta\n\n    @staticmethod\n    def _soft_indicator(x, eta):\n        # Piecewise linear: x if x <= eta else 1\n        return (x <= eta).float() * (x / eta) + (x > eta).float()\n\n    def forward(self, z):\n        # z: [...] -> [..., n_bins]\n        z = z.unsqueeze(-1)\n        left = torch.clamp(self.c - z, min=0.0)\n        right = torch.clamp(z - self.delta - self.c, min=0.0)\n        return 1.0 - self._soft_indicator(left + right, self.eta)\n\n\n# Tile [-1, 1] with bin width 0.5 and eta = 0.25\nfta = FTA(lower=-1.0, upper=1.0, delta=0.5, eta=0.25)\nprint('bin centers:', fta.c.tolist())\n\n# Encode a single scalar that sits near the 3rd bin\nz = torch.tensor(0.1)\nprint('z = 0.1 -> phi =', fta(z).tolist())\n\n# Encode a small vector of inputs\nzs = torch.tensor([-0.9, -0.3, 0.0, 0.4, 0.8])\nphi = fta(zs)\nprint('\\nz -> phi (one row per input)')\nfor zi, row in zip(zs.tolist(), phi.tolist()):\n    print(f'{zi:+.2f} -> [' + ' '.join(f'{v:.2f}' for v in row) + ']')\n\n# Sparsity: fraction of entries near zero\nsparsity = (phi.abs() < 1e-3).float().mean().item()\nprint(f'\\nfraction of zeroed entries: {sparsity:.2f}')\n\n# Larger eta -> wider fuzzy shoulder -> less sparse\nfta_wide = FTA(lower=-1.0, upper=1.0, delta=0.5, eta=1.0)\nphi_wide = fta_wide(zs)\nwide_sparsity = (phi_wide.abs() < 1e-3).float().mean().item()\nprint(f'with eta=1.0 sparsity: {wide_sparsity:.2f}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 11],
+      "title": "Register the tile centers as a buffer",
+      "explanation": "c is a vector of bin edges [lower, lower+delta, ..., upper-delta]. Using register_buffer means it moves with the model but is not a learnable parameter — FTA has zero trainable weights."
+    },
+    {
+      "line_range": [13, 16],
+      "title": "Soft indicator I_eta",
+      "explanation": "The piecewise-linear function: returns x/eta for x <= eta and 1 for x > eta. This is what makes the bin boundary 'fuzzy' — gradients exist on the shoulder of width eta instead of an ideal step function."
+    },
+    {
+      "line_range": [18, 23],
+      "title": "Forward: distance to each bin",
+      "explanation": "left = how far z sits BELOW bin center; right = how far ABOVE the bin's right edge. Their sum is the distance from z to the nearest point IN the bin. 1 - I_eta(distance) -> 1 inside the bin, smoothly decreasing to 0 outside."
+    },
+    {
+      "line_range": [25, 28],
+      "title": "Instantiate over [-1, 1]",
+      "explanation": "Four bins with centers {-1.0, -0.5, 0.0, 0.5}. eta=0.25 means the fuzzy shoulder is half the bin width — most inputs fall squarely inside one bin and the representation is sparse."
+    },
+    {
+      "line_range": [30, 32],
+      "title": "Encode a scalar",
+      "explanation": "z=0.1 sits inside the bin centered at 0.0 (which covers [0.0, 0.5)). So phi has a ~1 in the 3rd position and near-zero elsewhere — the hallmark sparse tile code."
+    },
+    {
+      "line_range": [34, 40],
+      "title": "Encode a batch of inputs",
+      "explanation": "Each row shows which bin(s) each scalar activates. Values on bin boundaries get fractional membership in two adjacent bins — this is the 'fuzzy' part that gives FTA a non-zero gradient everywhere."
+    },
+    {
+      "line_range": [42, 44],
+      "title": "Measure sparsity",
+      "explanation": "Roughly (n_bins - 1) / n_bins of the entries should be near zero. That is the sparsity budget FTA delivers: the learned downstream layers only see one active bin per input most of the time."
+    },
+    {
+      "line_range": [46, 50],
+      "title": "eta controls sparsity",
+      "explanation": "With eta=1.0 the fuzzy shoulder covers the whole range, so every bin has appreciable activation and the representation is dense. Tuning eta lets you trade precision for smoother gradients."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

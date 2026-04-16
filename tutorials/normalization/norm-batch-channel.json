@@ -1,0 +1,65 @@
+{
+  "slug": "norm-batch-channel",
+  "title": "Batch-Channel Normalization",
+  "description": "Stack BatchNorm and a GroupNorm-style channel normalization in sequence to stabilize micro-batch training.",
+  "track": "normalization",
+  "tags": ["normalization", "batch-channel-norm", "micro-batch", "cnn"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/normalization/batch_channel_norm/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/normalization/batch_channel_norm/__init__.py",
+    "paper_title": "Micro-Batch Training with Batch-Channel Normalization and Weight Standardization",
+    "paper_url": "https://arxiv.org/abs/1903.10520"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "intermediate",
+  "prerequisites": ["norm-batch", "norm-group"],
+  "key_concepts": [
+    "Apply BatchNorm first, then a per-(sample, group) channel norm on top",
+    "When the batch is tiny, BN's per-channel stats are noisy; the second pass re-normalizes within each sample",
+    "Paired with Weight Standardization, this matches BN accuracy at batch size 1-2"
+  ],
+  "learning_objectives": [
+    "Compose BatchNorm and a GroupNorm pass into one layer",
+    "See that the output is whitened both across the batch AND within each sample",
+    "Read the module code as a sequential block: BN -> ChannelNorm"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\n\n\nclass BatchChannelNorm(nn.Module):\n    def __init__(self, channels, groups, eps=1e-5):\n        super().__init__()\n        self.bn = nn.BatchNorm2d(channels, eps=eps, affine=False)\n        self.groups = groups\n        self.eps = eps\n        self.gamma = nn.Parameter(torch.ones(1, channels, 1, 1))\n        self.beta = nn.Parameter(torch.zeros(1, channels, 1, 1))\n\n    def forward(self, x):\n        # Stage 1: batch norm (affine-less)\n        x = self.bn(x)\n        # Stage 2: channel-wise (group) norm within each sample\n        B, C, H, W = x.shape\n        xg = x.view(B, self.groups, C // self.groups, H, W)\n        mu = xg.mean(dim=(2, 3, 4), keepdim=True)\n        var = xg.var(dim=(2, 3, 4), unbiased=False, keepdim=True)\n        xg = (xg - mu) / torch.sqrt(var + self.eps)\n        x = xg.view(B, C, H, W)\n        # Single affine after both whitenings\n        return self.gamma * x + self.beta\n\n\nx = torch.randn(4, 6, 4, 4) * 3.0 + 2.0\nbcn = BatchChannelNorm(channels=6, groups=3)\nbcn.train()\ny = bcn(x)\n\n# After stage-1 (BN): per-channel mean should be ~0 across the batch\nbn_out = bcn.bn(x)\nprint('after BN -- per-channel mean:', bn_out.mean(dim=(0, 2, 3)))\nprint('after BN -- per-channel var :', bn_out.var(dim=(0, 2, 3), unbiased=False))\n\n# After stage-2 (ChannelNorm): per-(sample, group) mean ~0 and var ~1\nB, C, H, W = y.shape\nyg = y.view(B, 3, C // 3, H, W)\nprint('after BCN -- per (batch, group) mean:\\n', yg.mean(dim=(2, 3, 4)))\nprint('after BCN -- per (batch, group) var :\\n', yg.var(dim=(2, 3, 4), unbiased=False))\n",
+  "annotations": [
+    {
+      "line_range": [1, 5],
+      "title": "Setup",
+      "explanation": "BatchChannelNorm is not in PyTorch core; we build it from an affine-less BatchNorm plus a hand-written group normalization."
+    },
+    {
+      "line_range": [7, 14],
+      "title": "Two whitening stages, one affine",
+      "explanation": "The first stage (BN) corrects cross-batch drift. The second stage (channel norm) corrects within-sample imbalance that small-batch BN cannot see. We only apply the learnable affine once, at the very end."
+    },
+    {
+      "line_range": [16, 27],
+      "title": "Forward: BN then group-norm",
+      "explanation": "Sequential composition. After the BN pass each channel has mean 0 across the batch; the second pass re-whitens within each sample's groups so the conditional distribution per sample is also well behaved — robust at batch size 1-2."
+    },
+    {
+      "line_range": [30, 33],
+      "title": "Apply to a skewed batch",
+      "explanation": "Input has non-zero mean and >1 variance. We call train() so BN uses batch statistics (not running averages)."
+    },
+    {
+      "line_range": [35, 38],
+      "title": "After stage 1",
+      "explanation": "Standard BN whitening: per-channel mean/var over the batch should be 0 / 1. But nothing is yet guaranteed about any individual sample."
+    },
+    {
+      "line_range": [40, 44],
+      "title": "After stage 2",
+      "explanation": "Each (batch, group) row now has its own mean 0 and var 1 — the second stage delivered per-sample guarantees on top of the cross-batch guarantees from stage 1."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,66 @@
+{
+  "slug": "tfm-feedback",
+  "title": "Feedback Transformer",
+  "description": "Give every layer access to every previous layer's past activations via a single shared memory.",
+  "track": "transformers",
+  "tags": ["attention", "recurrence", "feedback-transformer"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/feedback/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/feedback/__init__.py",
+    "paper_title": "Accessing Higher-level Representations in Sequential Transformers with Feedback Memory",
+    "paper_url": "https://arxiv.org/abs/2002.09402"
+  },
+  "estimated_minutes": 9,
+  "difficulty": "advanced",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Shared memory: weighted mixture of all layer outputs at each past timestep",
+    "Layer l at time t queries the memory at times < t, giving access to higher-level reps",
+    "Processing is sequential per timestep but parallel across layers",
+    "Softmax over layers produces the mixture weights (one per past step)"
+  ],
+  "learning_objectives": [
+    "Build a per-timestep feedback memory from stacked layer outputs",
+    "Attend from the current layer query to this memory",
+    "Understand the recurrence/parallelism trade-off vs standard transformers"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nimport math\n\nbatch, d_model, heads, d_head = 1, 16, 2, 8\nseq, n_layers = 5, 3\n\n# Per-layer projections (shared across timesteps).\nlayers_q = nn.ModuleList([nn.Linear(d_model, d_model, bias=False) for _ in range(n_layers)])\nlayers_k = nn.ModuleList([nn.Linear(d_model, d_model, bias=False) for _ in range(n_layers)])\nlayers_v = nn.ModuleList([nn.Linear(d_model, d_model, bias=False) for _ in range(n_layers)])\nlayers_ff = nn.ModuleList([nn.Linear(d_model, d_model) for _ in range(n_layers)])\n\n# Per-layer learnable mixture logits (softmaxed over layers to get weights).\nmix_logits = nn.Parameter(torch.zeros(n_layers + 1))   # +1 for the token embedding itself\n\nx = torch.randn(batch, seq, d_model)            # token embeddings\nmemory = []                                      # list of [batch, d_model] vectors\noutputs_per_layer_per_time = []                 # for inspection\n\nfor t in range(seq):\n    # Start from the token embedding at time t.\n    h = x[:, t, :]                              # [B, d_model]\n    all_reps_t = [h]                            # representations at time t across layers\n    for l in range(n_layers):\n        # Query the shared memory of past timesteps (each is already a mixture over layers).\n        if len(memory) > 0:\n            M = torch.stack(memory, dim=1)      # [B, past_len, d_model]\n            q = layers_q[l](h).view(batch, heads, d_head)\n            k = layers_k[l](M).view(batch, -1, heads, d_head).transpose(1, 2)\n            v = layers_v[l](M).view(batch, -1, heads, d_head).transpose(1, 2)\n            scores = torch.einsum('bhd,bhkd->bhk', q, k) / math.sqrt(d_head)\n            attn = F.softmax(scores, dim=-1)\n            ctx = torch.einsum('bhk,bhkd->bhd', attn, v).reshape(batch, d_model)\n            h = h + ctx\n        h = h + F.gelu(layers_ff[l](h))\n        all_reps_t.append(h)\n\n    # Mix across layers (including input embedding) to form the memory entry for time t.\n    weights = F.softmax(mix_logits, dim=0)      # [n_layers + 1]\n    stacked = torch.stack(all_reps_t, dim=0)    # [n_layers+1, B, d_model]\n    m_t = (weights[:, None, None] * stacked).sum(dim=0)\n    memory.append(m_t)\n    outputs_per_layer_per_time.append(stacked[-1])   # top-layer output for inspection\n\ntop_outputs = torch.stack(outputs_per_layer_per_time, dim=1)   # [B, T, d_model]\nprint('memory length :', len(memory))\nprint('mixture weights (softmax):', F.softmax(mix_logits, dim=0).detach().tolist())\nprint('top-layer outputs shape:', top_outputs.shape)\n",
+  "annotations": [
+    {
+      "line_range": [1, 7],
+      "title": "Tiny feedback transformer",
+      "explanation": "Three layers and five timesteps is enough to exercise the recurrence. The key difference from a vanilla transformer is that we cannot parallelise across time - each timestep needs the finished memory from all earlier timesteps."
+    },
+    {
+      "line_range": [9, 16],
+      "title": "Projections + mixture logits",
+      "explanation": "Each layer has its own Q/K/V projections, but they all read from a single shared memory. mix_logits decides how much the memory entry weights each layer (and the raw embedding)."
+    },
+    {
+      "line_range": [18, 21],
+      "title": "Outer loop over time",
+      "explanation": "memory grows by one vector per timestep. Everything inside the t-loop is purely sequential; everything inside the layer loop at a fixed t could run in parallel across heads."
+    },
+    {
+      "line_range": [22, 37],
+      "title": "Layer stack at one timestep",
+      "explanation": "Each layer attends to all past memory entries, adds the context, then runs a token-wise feed-forward. Because memory entries already mix all layers, a layer sees 'higher-level' features from earlier timesteps than itself - the paper's core insight."
+    },
+    {
+      "line_range": [39, 44],
+      "title": "Build the memory entry for time t",
+      "explanation": "Softmax(mix_logits) turns into probabilities over the n_layers+1 reps at time t. The weighted sum becomes the single memory vector for time t - compressing layer info into one slot per position."
+    },
+    {
+      "line_range": [46, 50],
+      "title": "Inspect",
+      "explanation": "The learned mixture weights reveal which layers the model found useful for later timesteps. In a trained model these usually tilt toward the higher layers, confirming that feedback passes higher-level representations backwards through time."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

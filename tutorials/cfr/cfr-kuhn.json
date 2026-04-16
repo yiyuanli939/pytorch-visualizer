@@ -1,0 +1,76 @@
+{
+  "slug": "cfr-kuhn",
+  "title": "CFR on Kuhn Poker (Chance-Sampled Tree Walk)",
+  "description": "Walk the Kuhn-poker game tree, accumulate per-infoset counterfactual regret, and let regret matching converge to the known equilibrium.",
+  "track": "cfr",
+  "tags": ["game-theory", "cfr", "poker", "imperfect-information"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/cfr/kuhn/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/cfr/kuhn/__init__.py",
+    "paper_title": "Regret Minimization in Games with Incomplete Information (applied to Kuhn poker)",
+    "paper_url": "https://proceedings.neurips.cc/paper/2007/hash/08d98638c6fcd194a4b1e6992063e944-Abstract.html"
+  },
+  "estimated_minutes": 15,
+  "difficulty": "advanced",
+  "prerequisites": ["cfr-regret-matching"],
+  "key_concepts": [
+    "Kuhn poker: 3-card deck (J, Q, K), each player gets one card, 1-ante, 1-raise cap. A minimal imperfect-info game",
+    "Information set = what a player KNOWS (their card + action history). Regret is stored per-infoset, not per-state",
+    "Counterfactual reach weight for player i at infoset I = product of reach probs of OTHER players and chance; it discounts regret by how often I is actually encountered given everyone else",
+    "Recursive CFR: at each node, compute per-action utility, weight by policy, accumulate regret, propagate the mixed utility up"
+  ],
+  "learning_objectives": [
+    "Represent Kuhn poker as a recursive tree walk parameterised by history and reach probs",
+    "Update per-infoset cumulative regret and strategy sums",
+    "Read off the approximate Nash strategies from the average policy after a few iterations"
+  ],
+  "code": "import torch\nimport itertools\n\n# --- Kuhn poker rules ------------------------------------------------\n# Cards: 0=J, 1=Q, 2=K.  Both players ante 1.  Actions: 'p'=pass/check, 'b'=bet/call.\n# Histories where the hand ends: 'pp', 'pbp', 'pbb', 'bp', 'bb'.\n\ndef terminal_utility(history, cards):\n    # Returns utility for player 0 (player 1 = -util).\n    p0, p1 = cards\n    winner = 0 if p0 > p1 else 1\n    sign = 1 if winner == 0 else -1\n    if history == 'pp':\n        return sign * 1\n    if history == 'pbp':   # player 0 folded\n        return -1\n    if history == 'bp':    # player 1 folded\n        return 1\n    if history in ('pbb', 'bb'):\n        return sign * 2\n    return None            # non-terminal\n\n# Per-infoset storage: infoset_key -> {regret_sum[2], strat_sum[2]}\nregret_sum = {}\nstrat_sum = {}\n\ndef policy(key):\n    r = regret_sum.setdefault(key, torch.zeros(2))\n    pos = r.clamp(min=0)\n    s = pos.sum()\n    return pos / s if s > 0 else torch.tensor([0.5, 0.5])\n\ndef cfr(history, cards, p0, p1):\n    # p0, p1 are reach probabilities for players 0 and 1 reaching `history`.\n    u = terminal_utility(history, cards)\n    if u is not None:\n        return float(u)\n    player = len(history) % 2\n    key = (cards[player], history)                       # infoset = own card + history\n    pol = policy(key)\n    action_utils = torch.zeros(2)\n    for a, letter in enumerate('pb'):\n        new_hist = history + letter\n        if player == 0:\n            action_utils[a] = -cfr(new_hist, cards, p0 * pol[a].item(), p1)\n        else:\n            action_utils[a] = -cfr(new_hist, cards, p0, p1 * pol[a].item())\n    node_util = (pol * action_utils).sum().item()\n    # Counterfactual reach = reach of the OTHER player\n    cf_reach = p1 if player == 0 else p0\n    regret = action_utils - node_util                    # instantaneous regret\n    regret_sum[key] += cf_reach * regret                 # cumulative regret\n    strat_sum[key] = strat_sum.get(key, torch.zeros(2)) + (p0 if player == 0 else p1) * pol\n    return node_util\n\n# Iterate CFR with chance sampling over deals\ndeals = list(itertools.permutations([0, 1, 2], 2))\nT = 3\nfor t in range(T):\n    for cards in deals:\n        cfr('', cards, 1.0, 1.0)\n\n# Average strategy at each infoset is the Nash approximation\nprint('average strategies (pass, bet) after', T, 'sweeps:')\nfor key in sorted(strat_sum.keys()):\n    s = strat_sum[key]\n    avg = s / s.sum() if s.sum() > 0 else torch.tensor([0.5, 0.5])\n    print(f'  card={key[0]} hist={key[1]!r:6s}  ->  {avg.tolist()}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 6],
+      "title": "Kuhn poker in 5 lines",
+      "explanation": "Three cards, one-card deal, one optional bet. Despite being trivial, Kuhn is the canonical imperfect-info game: it has a non-trivial mixed Nash and CFR converges to it in thousands of iterations."
+    },
+    {
+      "line_range": [8, 21],
+      "title": "Terminal utilities",
+      "explanation": "Showdown pots are 1 (pp) or 2 (pbb, bb). Folds return -1 (player 0 folded) or +1 (player 1 folded). All utilities are from player 0's perspective; player 1's is the negation."
+    },
+    {
+      "line_range": [23, 31],
+      "title": "Per-infoset state",
+      "explanation": "An information set is keyed by (own_card, history). Both players share the code, but because the key includes only the acting player's card, each player's regrets are implicitly separated. Default policy is uniform (0.5, 0.5) over pass/bet."
+    },
+    {
+      "line_range": [33, 37],
+      "title": "Recursive CFR entry",
+      "explanation": "p0 and p1 are the product of action probabilities that the two players have taken so far, i.e. their reach probabilities. At a terminal, return utility directly with no updates."
+    },
+    {
+      "line_range": [38, 47],
+      "title": "Compute per-action utilities",
+      "explanation": "Recurse twice \u2014 once per action \u2014 keeping track of whose reach to multiply. The minus sign flips the returned utility because we always treat it from the current player's perspective."
+    },
+    {
+      "line_range": [48, 52],
+      "title": "Regret and strategy accumulation",
+      "explanation": "Regret at this infoset = per-action utility minus expected utility, weighted by COUNTERFACTUAL reach (the reach of everyone else). strat_sum is weighted by the current player's OWN reach so that the average policy is properly importance-weighted."
+    },
+    {
+      "line_range": [54, 61],
+      "title": "Chance-sampled iteration loop",
+      "explanation": "Instead of summing over chance explicitly, we iterate over every possible deal each pass. With more iterations, the average strategy at infoset (0, '') (player 0 holds J, no actions yet) converges to bet ~1/3 \u2014 the classic Kuhn bluffing frequency."
+    },
+    {
+      "line_range": [63, 68],
+      "title": "Read out the equilibrium",
+      "explanation": "As always with CFR, the average policy \u2014 not the current iterate \u2014 is the Nash approximation. Three sweeps is far from convergence, but the machinery prints cleanly and each number is meaningful."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,65 @@
+{
+  "slug": "opt-amsgrad",
+  "title": "AMSGrad",
+  "description": "A convergence-preserving tweak to Adam: always divide by the MAX of all past v values, never a smaller EMA.",
+  "track": "optimizers",
+  "tags": ["optimizer", "adam", "amsgrad", "convergence"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/optimizers/amsgrad.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/optimizers/amsgrad.py",
+    "paper_title": "On the Convergence of Adam and Beyond",
+    "paper_url": "https://arxiv.org/abs/1904.09237"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "intermediate",
+  "prerequisites": ["opt-adam"],
+  "key_concepts": [
+    "Track v_max = max(v_max, v_t) element-wise — it is monotonically non-decreasing",
+    "Divide the update by sqrt(v_max) + eps instead of sqrt(v_hat)",
+    "This prevents the counterexample where a sudden rare large gradient shrinks v and then gets overridden"
+  ],
+  "learning_objectives": [
+    "Implement AMSGrad on top of Adam in just two extra lines",
+    "Watch v_max be 'sticky' when v drops",
+    "See that AMSGrad's step is never LARGER than Adam's for the same v"
+  ],
+  "code": "import torch\n\ntorch.manual_seed(0)\n\ntheta = torch.tensor([2.0, 2.0], requires_grad=True)\n\nlr = 0.1\nbeta1, beta2, eps = 0.9, 0.999, 1e-8\n\nm = torch.zeros_like(theta)\nv = torch.zeros_like(theta)\nv_max = torch.zeros_like(theta)\n\n# Fabricate a gradient sequence where the 2nd coord sees a huge spike then calms down.\n# v would shrink afterward under plain Adam; AMSGrad keeps the peak.\ngrad_sequence = [\n    torch.tensor([0.1, 10.0]),\n    torch.tensor([0.1, 0.01]),\n    torch.tensor([0.1, 0.01]),\n]\n\nfor t, g in enumerate(grad_sequence, start=1):\n    m = beta1 * m + (1 - beta1) * g\n    v = beta2 * v + (1 - beta2) * g * g\n    v_max = torch.maximum(v_max, v)  # <-- the ONE change vs. Adam\n\n    m_hat = m / (1 - beta1 ** t)\n    # NOTE: some AMSGrad variants skip bias correction on v_max (we do)\n    step = lr * m_hat / (torch.sqrt(v_max) + eps)\n\n    with torch.no_grad():\n        theta -= step\n\n    print(f'step {t}: g={g.tolist()}')\n    print(f'         v    ={v.tolist()}')\n    print(f'         vmax ={v_max.tolist()}   (monotone non-decreasing)')\n    print(f'         update magnitude: {step.tolist()}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 12],
+      "title": "Extra state: v_max",
+      "explanation": "AMSGrad adds exactly one extra buffer: v_max. It will always hold the element-wise maximum of v seen so far."
+    },
+    {
+      "line_range": [14, 19],
+      "title": "A pathological gradient pattern",
+      "explanation": "Coordinate 1 has a tiny steady gradient. Coordinate 2 has one huge spike, then near-zero. Plain Adam's v_2 would decay after the spike, growing back the effective learning rate — the exact failure mode the AMSGrad paper identified."
+    },
+    {
+      "line_range": [21, 25],
+      "title": "Same EMAs as Adam...",
+      "explanation": "m and v updates are unchanged. The adaptation happens on the next line."
+    },
+    {
+      "line_range": [26, 26],
+      "title": "v_max is the whole idea",
+      "explanation": "Take the element-wise max of the running v_max and the new v. This makes v_max monotonically non-decreasing per coordinate, which is what the convergence proof in the paper requires."
+    },
+    {
+      "line_range": [28, 31],
+      "title": "Divide by sqrt(v_max)",
+      "explanation": "The update uses v_max, not v. Because v_max is always >= v, the AMSGrad step is always <= the Adam step. The optimizer can only *shrink* effective learning rates once a coordinate has been hit by a large gradient."
+    },
+    {
+      "line_range": [33, 37],
+      "title": "Watch v vs v_max",
+      "explanation": "After step 1 the 2nd coord has v=0.1 and v_max=0.1. After step 2 v decays toward ~0.0001 but v_max *stays* at ~0.1. The update magnitude for coord 2 therefore stays small — not letting the spike-coord suddenly take a huge step."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

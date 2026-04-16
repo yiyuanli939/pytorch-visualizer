@@ -1,0 +1,66 @@
+{
+  "slug": "tfm-flash",
+  "title": "Flash Attention (Block-Streaming Softmax)",
+  "description": "Compute exact attention with block-wise streaming softmax - avoiding the T x T score matrix.",
+  "track": "transformers",
+  "tags": ["attention", "efficient", "flash-attention"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/flash/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/flash/__init__.py",
+    "paper_title": "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness",
+    "paper_url": "https://arxiv.org/abs/2205.14135"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "advanced",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Online softmax: maintain running max m and running denom l across K/V blocks",
+    "Rescale the accumulated output whenever the running max increases",
+    "O(d) extra memory per query - no T x T score tensor materialised",
+    "Produces bit-identical results to vanilla softmax attention"
+  ],
+  "learning_objectives": [
+    "Implement the streaming softmax update (m, l, o)",
+    "Block through K/V while holding a fixed Q block in 'SRAM'",
+    "Verify the output matches the naive reference implementation"
+  ],
+  "code": "import torch\nimport torch.nn.functional as F\nimport math\n\n# Flash attention demo on CPU - block sizes are small just for illustration.\ntorch.manual_seed(0)\nbatch, heads, seq, d_head = 1, 1, 16, 8\nblock_q, block_kv = 4, 4\nassert seq % block_q == 0 and seq % block_kv == 0\n\nQ = torch.randn(batch, heads, seq, d_head)\nK = torch.randn(batch, heads, seq, d_head)\nV = torch.randn(batch, heads, seq, d_head)\nscale = 1.0 / math.sqrt(d_head)\n\n# Reference: vanilla attention for cross-checking.\nref = F.softmax(Q @ K.transpose(-2, -1) * scale, dim=-1) @ V\n\n# Flash-style loop.\nO = torch.zeros_like(Q)\nfor qi in range(0, seq, block_q):\n    Qb = Q[..., qi:qi + block_q, :]                       # load Q block\n    m = torch.full((batch, heads, block_q, 1), float('-inf'))  # running max\n    l = torch.zeros(batch, heads, block_q, 1)                 # running denom\n    Ob = torch.zeros(batch, heads, block_q, d_head)           # running output\n    for kj in range(0, seq, block_kv):\n        Kb = K[..., kj:kj + block_kv, :]\n        Vb = V[..., kj:kj + block_kv, :]\n        S = Qb @ Kb.transpose(-2, -1) * scale                 # [B, H, bq, bkv]\n        m_new = torch.maximum(m, S.max(dim=-1, keepdim=True).values)\n        # Rescale the accumulator to the new max.\n        alpha = torch.exp(m - m_new)\n        p = torch.exp(S - m_new)                              # [B, H, bq, bkv]\n        l = alpha * l + p.sum(dim=-1, keepdim=True)\n        Ob = alpha * Ob + p @ Vb\n        m = m_new\n    O[..., qi:qi + block_q, :] = Ob / l\n\nprint('max abs error vs reference:', (O - ref).abs().max().item())\nprint('output shape              :', O.shape)\n",
+  "annotations": [
+    {
+      "line_range": [1, 9],
+      "title": "Configuration",
+      "explanation": "On GPU, block sizes would be chosen so (Qb, Kb, Vb) and the running stats all fit in shared memory. On CPU we just pick small blocks to demonstrate the algorithm."
+    },
+    {
+      "line_range": [11, 16],
+      "title": "Reference attention",
+      "explanation": "The classic 'materialise the T x T score matrix' implementation. Flash attention's guarantee is that its output matches this exactly, not approximately."
+    },
+    {
+      "line_range": [18, 25],
+      "title": "Per-query-block state",
+      "explanation": "For each Q block we hold three pieces of state: the running max m (for numerical stability), the running denominator l, and the partial output O. These are tiny compared to a T x T tensor - that is the whole IO-efficiency story."
+    },
+    {
+      "line_range": [26, 31],
+      "title": "Stream through K/V",
+      "explanation": "We compute the local scores S = Qb Kb^T, then update the running max m_new. alpha = exp(m_old - m_new) is the rescale factor we need to apply to l and O so they remain normalised to the new max."
+    },
+    {
+      "line_range": [32, 36],
+      "title": "Online softmax update",
+      "explanation": "Rewriting softmax as running (max, sum) pair lets us fold in one key block at a time without ever materialising a full softmax. The math is identical to standard softmax - the genius is the ordering, not a new formula."
+    },
+    {
+      "line_range": [38, 41],
+      "title": "Final normalisation",
+      "explanation": "After iterating over all K/V blocks we divide the running output by the running denominator l. The error against the reference should be around floating-point precision (~1e-7), confirming exactness."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,76 @@
+{
+  "slug": "graph-gatv2",
+  "title": "GATv2: Dynamic Graph Attention",
+  "description": "Fix the static-attention flaw of GAT by moving the nonlinearity inside the attention score.",
+  "track": "graphs",
+  "tags": ["graph", "attention", "gnn", "gatv2"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/graphs/gatv2/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/graphs/gatv2/__init__.py",
+    "paper_title": "How Attentive are Graph Attention Networks?",
+    "paper_url": "https://arxiv.org/abs/2105.14491"
+  },
+  "estimated_minutes": 9,
+  "difficulty": "intermediate",
+  "prerequisites": ["graph-gat"],
+  "key_concepts": [
+    "GAT's score LeakyReLU(a1*W h_i + a2*W h_j) factorizes additively — the ranking over j ignores i",
+    "GATv2 applies LeakyReLU before the dot with a, breaking that factorization",
+    "Each query node can now rank its neighbors differently (dynamic attention)",
+    "Same message-passing template; only the scoring function changes"
+  ],
+  "learning_objectives": [
+    "Implement the GATv2 score a^T LeakyReLU(W_l h_i + W_r h_j)",
+    "See how using separate left/right projections enables dynamic attention",
+    "Run a single message-passing step on a tiny graph"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nN, in_dim, out_dim = 4, 3, 5\n\nadj = torch.tensor([[1, 1, 0, 1],\n                    [1, 1, 1, 0],\n                    [0, 1, 1, 1],\n                    [1, 0, 1, 1]], dtype=torch.bool)\n\nh = torch.randn(N, in_dim)\n\n# GATv2 uses *two* linear maps (left for source, right for target)\nW_l = nn.Linear(in_dim, out_dim, bias=False)\nW_r = nn.Linear(in_dim, out_dim, bias=False)\na = nn.Linear(out_dim, 1, bias=False)\n\ng_l = W_l(h)  # [N, out_dim] — used on axis i (source)\ng_r = W_r(h)  # [N, out_dim] — used on axis j (target)\n\n# Sum (not concat) the pair reps before the nonlinearity\nsum_ij = g_l.unsqueeze(1) + g_r.unsqueeze(0)   # [N, N, out_dim]\n\n# e_ij = a^T LeakyReLU(W_l h_i + W_r h_j)\ne = a(F.leaky_relu(sum_ij, negative_slope=0.2)).squeeze(-1)  # [N, N]\n\n# Mask and softmax exactly like GAT\ne = e.masked_fill(~adj, float('-inf'))\nalpha = F.softmax(e, dim=1)\n\n# Aggregate neighbor messages (use g_r as the value just like GAT uses W h)\nh_new = alpha @ g_r  # [N, out_dim]\n",
+  "annotations": [
+    {
+      "line_range": [1, 5],
+      "title": "Setup",
+      "explanation": "Same tiny 4-node graph as GAT — only the attention scorer changes in GATv2."
+    },
+    {
+      "line_range": [7, 12],
+      "title": "Graph + features",
+      "explanation": "Boolean adjacency with self-loops and random 3-dim node features, identical to the GAT tutorial for direct comparison."
+    },
+    {
+      "line_range": [14, 17],
+      "title": "Two projections",
+      "explanation": "Unlike GAT's single W, GATv2 uses W_l for the source side and W_r for the target side. This is what lets the function be non-additive in i and j."
+    },
+    {
+      "line_range": [19, 21],
+      "title": "Project every node once",
+      "explanation": "g_l[i] plays the role of the query direction; g_r[j] the key/value. Computing them once keeps cost O(N d)."
+    },
+    {
+      "line_range": [23, 24],
+      "title": "Sum pairs before nonlinearity",
+      "explanation": "In GAT the LeakyReLU was applied *after* dotting with a, which algebraically collapses to a1^T g_i + a2^T g_j — static. Here we sum first, then LeakyReLU, so the nonlinearity mixes i and j."
+    },
+    {
+      "line_range": [26, 27],
+      "title": "Dynamic attention score",
+      "explanation": "e_ij = a^T LeakyReLU(W_l h_i + W_r h_j). Because LeakyReLU is nonlinear, different i values can reorder the ranking over j — the GATv2 fix."
+    },
+    {
+      "line_range": [29, 31],
+      "title": "Mask and softmax",
+      "explanation": "Identical to GAT: non-edges to -inf, softmax over neighbor axis. The message-passing skeleton is untouched."
+    },
+    {
+      "line_range": [33, 34],
+      "title": "Aggregate",
+      "explanation": "Weighted sum over neighbor values g_r gives each node its new embedding. One GATv2 layer complete."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

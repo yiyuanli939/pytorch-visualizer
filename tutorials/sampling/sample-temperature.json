@@ -1,0 +1,61 @@
+{
+  "slug": "sample-temperature",
+  "title": "Temperature Sampling",
+  "description": "Scale logits by 1/T before softmax: T<1 sharpens, T>1 flattens. The universal dial between greedy and uniform.",
+  "track": "sampling",
+  "tags": ["sampling", "decoding", "language-models", "temperature"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/sampling/temperature.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/sampling/temperature.py",
+    "paper_title": "Temperature Sampling (classical)",
+    "paper_url": "https://en.wikipedia.org/wiki/Softmax_function#With_temperature"
+  },
+  "estimated_minutes": 5,
+  "difficulty": "beginner",
+  "prerequisites": ["sample-greedy"],
+  "key_concepts": [
+    "Temperature T divides logits before softmax: p_i \u221d exp(z_i / T)",
+    "T \u2192 0 recovers argmax (greedy); T \u2192 \u221e yields the uniform distribution",
+    "T < 1 sharpens the distribution (more confident/boring); T > 1 flattens it (more diverse/noisy)",
+    "Temperature is monotonic, so it never reshuffles the ranking of tokens \u2014 only their relative weights"
+  ],
+  "learning_objectives": [
+    "Apply a temperature to logits and sample via torch.multinomial",
+    "See the extreme behaviours at T=0.1 and T=5.0 on the same logits",
+    "Understand why temperature alone cannot eliminate low-quality tokens from the tail"
+  ],
+  "code": "import torch\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nvocab_size = 8\n\n# Fixed logits we'll sample from under different temperatures\nlogits = torch.tensor([2.0, 1.0, 0.5, 0.0, -0.5, -1.0, -1.5, -2.0])\n\ndef sample_with_temperature(logits, T, n_samples=1000):\n    # Core operation: divide by T before softmax.\n    scaled = logits / T\n    probs = F.softmax(scaled, dim=-1)\n    # Draw n_samples independent tokens from this distribution.\n    idx = torch.multinomial(probs, n_samples, replacement=True)\n    return probs, idx\n\n# Sweep three temperatures\nfor T in [0.1, 1.0, 5.0]:\n    probs, idx = sample_with_temperature(logits, T)\n    counts = torch.bincount(idx, minlength=vocab_size)\n    top_token = probs.argmax().item()\n    print(f'T={T:.1f}  top-token prob={probs.max().item():.3f}  '\n          f'empirical top-3 counts={counts.topk(3).values.tolist()}')\n\n# One-step generation use: scale -> softmax -> sample one token\nT = 0.8\nprobs = F.softmax(logits / T, dim=-1)\nnext_token = torch.multinomial(probs, 1)\nprint('sampled next token:', next_token.item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 5],
+      "title": "Setup",
+      "explanation": "We work over a tiny 8-token vocabulary with hand-picked logits so the effect of T is easy to read off. In real generation these logits come from a transformer's last linear layer."
+    },
+    {
+      "line_range": [7, 8],
+      "title": "Fixed logits",
+      "explanation": "Logits are strictly decreasing, so token 0 is the greedy pick. We'll see how temperature changes how often the sampler agrees with that pick."
+    },
+    {
+      "line_range": [10, 16],
+      "title": "The temperature operation",
+      "explanation": "scaled = logits / T is the entire recipe. Small T amplifies the gap between the top logit and the rest, producing a peakier softmax; large T compresses everything toward uniform. torch.multinomial then draws from the resulting categorical."
+    },
+    {
+      "line_range": [18, 24],
+      "title": "Sweep",
+      "explanation": "At T=0.1 the top token wins almost every sample (near-greedy). At T=1.0 we get the model's native distribution. At T=5.0 even rare tokens appear often \u2014 useful for creative generation but risks incoherence."
+    },
+    {
+      "line_range": [26, 29],
+      "title": "Typical decoding use",
+      "explanation": "In an autoregressive loop, replace argmax with this sample: scale logits, softmax, multinomial(1). T between 0.7 and 1.0 is the common chatbot range. Note temperature alone can still sample any token with nonzero prob \u2014 that's why top-k and nucleus exist."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

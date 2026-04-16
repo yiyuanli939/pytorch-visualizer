@@ -1,0 +1,70 @@
+{
+  "slug": "opt-sophia",
+  "title": "Sophia-G Optimizer",
+  "description": "Second-order optimizer for LLMs: scale the update by a Hessian-diagonal estimate and then clip element-wise for stability.",
+  "track": "optimizers",
+  "tags": ["optimizer", "sophia", "second-order", "llm"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/optimizers/sophia.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/optimizers/sophia.py",
+    "paper_title": "Sophia: A Scalable Stochastic Second-order Optimizer for Language Model Pre-training",
+    "paper_url": "https://arxiv.org/abs/2305.14342"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "advanced",
+  "prerequisites": ["opt-adam"],
+  "key_concepts": [
+    "Gauss-Newton-Bartlett estimator: h ~ B * g * g (element-wise) — cheap diagonal Hessian",
+    "EMA-smooth both m (grads) and h (Hessian diag)",
+    "Update = -lr * clip(m / max(h, eps), rho) — per-coord clipping is what makes it stable"
+  ],
+  "learning_objectives": [
+    "Build a GNB-style diagonal Hessian estimate",
+    "Apply Sophia's clipped second-order step to a tiny problem",
+    "See how coordinates with high curvature receive smaller updates than Adam would give"
+  ],
+  "code": "import torch\n\ntorch.manual_seed(0)\n\n# Two parameters with very different curvatures in our fake loss.\n# L = 0.5 * (100 * theta0^2 + 1 * theta1^2); Hessian diag = [100, 1]\ntheta = torch.tensor([1.0, 1.0], requires_grad=True)\n\nlr = 0.05\nbeta1, beta2 = 0.9, 0.99\nrho = 0.04  # clip threshold\neps = 1e-12\n\nm = torch.zeros_like(theta)\nh = torch.zeros_like(theta)\n\ndef loss_fn(th):\n    return 0.5 * (100.0 * th[0] ** 2 + th[1] ** 2)\n\nfor t in range(1, 4):\n    loss = loss_fn(theta)\n    loss.backward()\n    g = theta.grad.detach().clone()\n\n    # momentum over gradients (same as Adam)\n    m = beta1 * m + (1 - beta1) * g\n\n    # GNB Hessian diagonal estimator (Bartlett trick): use g*g as unbiased estimate of diag(H)\n    # in expectation (for MLE-like losses). Real Sophia uses a sampled label; we simplify.\n    h_sample = g * g\n    h = beta2 * h + (1 - beta2) * h_sample\n\n    # Sophia-G update: clip per-coordinate\n    step = (m / torch.clamp(h, min=eps)).clamp(-rho, rho)\n\n    with torch.no_grad():\n        theta -= lr * step\n        theta.grad.zero_()\n\n    print(f'step {t}: grad={g.tolist()}')\n    print(f'         m   ={m.tolist()}')\n    print(f'         h   ={h.tolist()}  (diag-Hessian estimate)')\n    print(f'         step(before lr, after clip)={step.tolist()}')\n    print(f'         theta={theta.detach().tolist()}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 12],
+      "title": "A problem with very different curvatures",
+      "explanation": "theta0 has curvature 100, theta1 has curvature 1 — the loss is highly anisotropic. A naive SGD step would oscillate on theta0 while barely moving on theta1. Second-order optimizers handle this by scaling per-coord."
+    },
+    {
+      "line_range": [14, 15],
+      "title": "Two EMAs: m and h",
+      "explanation": "m is the usual momentum over gradients. h is Sophia's new state: a running estimate of the Hessian diagonal. beta2=0.99 means h refreshes quickly — we WANT it to track curvature changes."
+    },
+    {
+      "line_range": [17, 23],
+      "title": "Compute gradient",
+      "explanation": "Standard backward pass. .detach().clone() copies the gradient tensor so subsequent grad.zero_() does not invalidate g."
+    },
+    {
+      "line_range": [25, 26],
+      "title": "Momentum EMA",
+      "explanation": "Same formula as Adam/SGD with momentum. Sophia does NOT bias-correct m in the reference implementation — the clip handles early-training instability instead."
+    },
+    {
+      "line_range": [28, 31],
+      "title": "Gauss-Newton-Bartlett Hessian estimator",
+      "explanation": "For cross-entropy losses, the expected outer product of gradients equals the Gauss-Newton matrix. Using element-wise g*g approximates its diagonal at essentially zero extra cost. Real Sophia uses a sampled-label trick for unbiasedness; we simplify to g*g for clarity."
+    },
+    {
+      "line_range": [33, 34],
+      "title": "The clipped second-order step",
+      "explanation": "Divide m by h (per-coord Newton-like step), then clamp each coord to [-rho, rho]. The clamp is the secret sauce: huge h would normally make a coord stationary, but a near-zero h would produce explosive updates — rho caps the magnitude from below."
+    },
+    {
+      "line_range": [36, 43],
+      "title": "Watch the two coords converge at similar rates",
+      "explanation": "theta0 (curvature 100) and theta1 (curvature 1) get step sizes inversely proportional to their h values — so both shrink at roughly similar rates. Adam with a fixed EMA variance would not balance them so cleanly at early steps."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

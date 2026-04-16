@@ -1,0 +1,65 @@
+{
+  "slug": "norm-deep",
+  "title": "DeepNorm",
+  "description": "A tiny change to Post-LN transformers (one alpha scale + scaled init) that allows stable training of 1000-layer models.",
+  "track": "normalization",
+  "tags": ["normalization", "layer-norm", "transformer", "deep-network"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/normalization/deep_norm/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/normalization/deep_norm/__init__.py",
+    "paper_title": "DeepNet: Scaling Transformers to 1,000 Layers",
+    "paper_url": "https://arxiv.org/abs/2203.00555"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "advanced",
+  "prerequisites": ["norm-layer"],
+  "key_concepts": [
+    "Replace Post-LN residual x + F(x) with LayerNorm(alpha*x + F(x))",
+    "alpha grows with depth — it up-weights the residual stream as layers stack",
+    "Weights of F are scaled down by beta at init — preventing the sub-layer from dominating early"
+  ],
+  "learning_objectives": [
+    "Implement the DeepNorm residual formula",
+    "Compute (alpha, beta) for an encoder-only transformer with N layers",
+    "See how DeepNorm differs from Pre-LN and standard Post-LN"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\n\nN = 8  # encoder layers\n# Encoder-only schedule from the paper:\nalpha = (2 * N) ** 0.25\nbeta = (8 * N) ** -0.25\nprint(f'N={N}  alpha={alpha:.3f}  beta={beta:.3f}')\n\nd_model = 16\n\n# A tiny sub-layer F: one linear, initialized and then scaled down by beta\nsublayer = nn.Linear(d_model, d_model)\nwith torch.no_grad():\n    sublayer.weight.mul_(beta)\n    sublayer.bias.mul_(beta)\n\nln = nn.LayerNorm(d_model)\n\n# One DeepNorm block: LN(alpha * x + F(x))\ndef deep_norm_block(x):\n    return ln(alpha * x + sublayer(x))\n\nx = torch.randn(2, 5, d_model)\n\n# Compare residual magnitude to Post-LN (no alpha, no beta scaling)\nplain_sub = nn.Linear(d_model, d_model)\npost_ln = lambda z: nn.functional.layer_norm(z + plain_sub(z), (d_model,))\n\nprint('input norm       :', x.norm().item())\nprint('post-LN output   :', post_ln(x).norm().item())\nprint('deep-norm output :', deep_norm_block(x).norm().item())\n\n# Stack many DeepNorm blocks to show it stays stable\nh = x\nfor _ in range(20):\n    h = deep_norm_block(h)\nprint('after 20 DeepNorm blocks norm:', h.norm().item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 10],
+      "title": "Depth-dependent constants",
+      "explanation": "For an encoder-only transformer, alpha = (2N)^(1/4) and beta = (8N)^(-1/4). alpha boosts the residual stream; beta shrinks the sub-layer contribution at init — the two together keep early-training gradients finite even when N is huge."
+    },
+    {
+      "line_range": [12, 18],
+      "title": "Shrink the sub-layer at init",
+      "explanation": "Every weight of F gets multiplied by beta right after init. This is the 'scaled initialization' half of DeepNet's recipe and is what makes it safe to stack hundreds of layers."
+    },
+    {
+      "line_range": [20, 24],
+      "title": "The DeepNorm residual formula",
+      "explanation": "Classic Post-LN does LayerNorm(x + F(x)). DeepNorm changes it to LayerNorm(alpha*x + F(x)). alpha > 1 so the residual path carries more signal; F's output is small thanks to beta, so the sum is stable."
+    },
+    {
+      "line_range": [26, 26],
+      "title": "Synthetic input",
+      "explanation": "Small [B, T, d] tensor. In a real transformer this is the residual stream after the previous layer."
+    },
+    {
+      "line_range": [28, 33],
+      "title": "Compare with vanilla Post-LN",
+      "explanation": "Both outputs pass through LayerNorm so their overall norm is similar — the interesting difference is in the *gradients* and stability when stacked, which we demonstrate next."
+    },
+    {
+      "line_range": [35, 39],
+      "title": "Stack 20 blocks",
+      "explanation": "Running the same DeepNorm block 20 times doesn't blow up (or collapse to zero). For a plain Post-LN transformer with naive init, the analogous experiment at depth 1000 diverges — which is exactly the problem DeepNet claims to solve."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

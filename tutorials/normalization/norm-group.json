@@ -1,0 +1,70 @@
+{
+  "slug": "norm-group",
+  "title": "Group Normalization",
+  "description": "Split channels into groups and normalize each group per sample — batch-size independent like LayerNorm but local like BatchNorm.",
+  "track": "normalization",
+  "tags": ["normalization", "group-norm", "cnn"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/normalization/group_norm/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/normalization/group_norm/__init__.py",
+    "paper_title": "Group Normalization",
+    "paper_url": "https://arxiv.org/abs/1803.08494"
+  },
+  "estimated_minutes": 6,
+  "difficulty": "intermediate",
+  "prerequisites": ["norm-batch", "norm-layer"],
+  "key_concepts": [
+    "Reshape channels to [batch, groups, channels_per_group, H, W] then normalize each group",
+    "GroupNorm with groups=1 reduces to LayerNorm across channels+spatial; groups=C reduces to InstanceNorm",
+    "Fixes BatchNorm's small-batch failure mode without introducing batch dependence"
+  ],
+  "learning_objectives": [
+    "Reshape a 4D feature map into groups and compute per-group stats",
+    "See that output per group has zero mean and unit variance",
+    "Relate groups hyperparameter to LN and IN as special cases"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\n\nB, C, H, W = 2, 6, 2, 2\nG = 3  # number of groups; must divide C\nx = torch.randn(B, C, H, W) * 2.0 + 0.5\n\n# Reshape so group dim is explicit: [B, G, C/G, H, W]\nx_g = x.view(B, G, C // G, H, W)\n\n# Stats reduce over (C/G, H, W) per (batch, group)\nmu = x_g.mean(dim=(2, 3, 4), keepdim=True)\nvar = x_g.var(dim=(2, 3, 4), unbiased=False, keepdim=True)\n\neps = 1e-5\nx_hat = (x_g - mu) / torch.sqrt(var + eps)\nx_hat = x_hat.view(B, C, H, W)\n\n# Per-channel affine (same parameterization as BN)\ngamma = torch.ones(1, C, 1, 1)\nbeta = torch.zeros(1, C, 1, 1)\ny = gamma * x_hat + beta\n\n# Inspect stats per (batch, group)\nmu_out = y.view(B, G, C // G, H, W).mean(dim=(2, 3, 4))\nvar_out = y.view(B, G, C // G, H, W).var(dim=(2, 3, 4), unbiased=False)\nprint('per (batch, group) output mean:\\n', mu_out)\nprint('per (batch, group) output var :\\n', var_out)\n\n# Match nn.GroupNorm\ngn = nn.GroupNorm(G, C, eps=eps, affine=False)\nprint('matches nn.GroupNorm:', torch.allclose(y, gn(x), atol=1e-5))\n",
+  "annotations": [
+    {
+      "line_range": [1, 8],
+      "title": "Pick a channel group count",
+      "explanation": "G must divide C. Each group will have C/G=2 channels that get pooled together for statistics. Classic ResNet uses 32 groups; we use 3 for visibility."
+    },
+    {
+      "line_range": [10, 11],
+      "title": "Expose the group axis",
+      "explanation": "Reshape [B, C, H, W] -> [B, G, C/G, H, W]. Nothing is computed yet — this view just makes the group axis explicit so we can reduce over it."
+    },
+    {
+      "line_range": [13, 15],
+      "title": "Stats per (batch, group)",
+      "explanation": "Reduce over the intra-group channels and spatial dims. Each (sample, group) pair gets its own mean/variance. Zero reliance on the batch dimension — this is why GroupNorm works at batch size 1."
+    },
+    {
+      "line_range": [17, 20],
+      "title": "Normalize then flatten",
+      "explanation": "Whiten in the grouped view, then fold channels back to [B, C, H, W]. The output has unit variance per group, not per channel."
+    },
+    {
+      "line_range": [22, 25],
+      "title": "Per-channel affine",
+      "explanation": "Even though normalization is grouped, the learnable gamma/beta are still per-channel (same API as BN). This lets individual channels within a group re-scale differently after whitening."
+    },
+    {
+      "line_range": [27, 31],
+      "title": "Verify per-group whitening",
+      "explanation": "Each row of mu_out / var_out corresponds to one (batch, group). They should be ~0 and ~1 respectively. Note how per-channel stats would NOT be zero — normalization is group-wide."
+    },
+    {
+      "line_range": [33, 35],
+      "title": "Cross-check",
+      "explanation": "nn.GroupNorm with affine=False matches our hand-rolled version. Try G=1 (LayerNorm-like) or G=C (InstanceNorm-like) to see the two extreme limits."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

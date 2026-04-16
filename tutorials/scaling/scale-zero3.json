@@ -1,0 +1,81 @@
+{
+  "slug": "scale-zero3",
+  "title": "ZeRO-3: Sharding Parameters Across Ranks",
+  "description": "Simulate ZeRO stage 3 in a single process: shard a linear layer's parameters into N pieces, all-gather them just in time for forward, and reduce-scatter gradients.",
+  "track": "scaling",
+  "tags": ["distributed", "zero", "scaling", "memory", "sharding"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/scaling/zero3/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/scaling/zero3/__init__.py",
+    "paper_title": "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models",
+    "paper_url": "https://arxiv.org/abs/1910.02054"
+  },
+  "estimated_minutes": 12,
+  "difficulty": "advanced",
+  "prerequisites": [],
+  "key_concepts": [
+    "Each rank permanently stores only 1/N of the parameters (the 'shard')",
+    "Before a forward pass, the full parameter tensor is reconstructed via all-gather",
+    "After the backward pass, gradients are reduced and scattered so each rank keeps only its shard's grad",
+    "Peak memory scales as ~1/N for params, grads, and optimizer state"
+  ],
+  "learning_objectives": [
+    "Split a weight tensor evenly across N simulated ranks",
+    "Implement all-gather (concat shards) and reduce-scatter (sum then split) in pure PyTorch",
+    "Verify that sharded forward+backward produces the same result as the unsharded baseline"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\nN_RANKS = 4             # pretend we have 4 GPUs\nin_f, out_f = 8, 8\nbatch = 2\n\n# Ground-truth unsharded layer we want to reproduce.\nfull = nn.Linear(in_f, out_f, bias=False)\n\n# Shard the flat weight into N contiguous chunks.\n# In real ZeRO, chunk k lives only on rank k; here each chunk is just a tensor.\nflat = full.weight.detach().flatten().clone()\nassert flat.numel() % N_RANKS == 0\nshard_size = flat.numel() // N_RANKS\nshards = [flat[k*shard_size:(k+1)*shard_size].clone().requires_grad_(True)\n          for k in range(N_RANKS)]\n\n# ---- forward: all-gather ----\n# Each rank broadcasts its shard to all others; concat reconstructs the full W.\ngathered = torch.cat(shards, dim=0).view(out_f, in_f)\n\nx = torch.randn(batch, in_f)\ny = x @ gathered.t()\n\n# ---- backward: reduce-scatter ----\n# Upstream grad wrt y flows back into `gathered`, then autograd splits it across shards.\nloss = y.pow(2).sum()\nloss.backward()\n\n# Each rank now holds the gradient for exactly its slice.\nfor k, s in enumerate(shards):\n    print(f'rank {k}: shard shape {tuple(s.shape)}  grad-norm {s.grad.norm().item():.4f}')\n\n# ---- equivalence check ----\nfull.zero_grad()\nloss_ref = (x @ full.weight.t()).pow(2).sum()\nloss_ref.backward()\nref_grad_flat = full.weight.grad.flatten()\nsharded_grad = torch.cat([s.grad for s in shards], dim=0)\nprint('grads match unsharded reference:', torch.allclose(sharded_grad, ref_grad_flat, atol=1e-5))\n\n# Memory argument: per rank we hold shard_size elements of params + grads,\n# not in_f*out_f. The 1/N reduction is the whole point of ZeRO-3.\nprint(f'per-rank params = {shard_size}  vs unsharded = {in_f*out_f}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 7],
+      "title": "Setup",
+      "explanation": "We simulate N_RANKS=4 GPUs inside one Python process. Everything that would normally be a torch.distributed call becomes a tensor op on a list of shards."
+    },
+    {
+      "line_range": [9, 10],
+      "title": "Reference layer",
+      "explanation": "An ordinary nn.Linear is what ZeRO-3 logically trains. We keep it around so we can check our sharded computation produces the same gradient."
+    },
+    {
+      "line_range": [12, 18],
+      "title": "Shard the flat weight",
+      "explanation": "ZeRO-3 flattens the parameter, pads to a multiple of N, and gives chunk k to rank k. Each shard keeps requires_grad=True — this is where gradients will eventually accumulate. In a real cluster these live on different devices."
+    },
+    {
+      "line_range": [20, 22],
+      "title": "All-gather for forward",
+      "explanation": "Before using the layer, every rank needs the full weight. dist.all_gather concatenates all shards into a full tensor on every rank; here we just torch.cat. This is the communication cost ZeRO pays to recover memory."
+    },
+    {
+      "line_range": [24, 25],
+      "title": "Forward with the gathered weight",
+      "explanation": "Identical to a normal linear forward. The all-gathered tensor is treated as a one-shot activation — after the forward it can be freed, leaving only the shard behind."
+    },
+    {
+      "line_range": [27, 30],
+      "title": "Backward = reduce-scatter (for free)",
+      "explanation": "Autograd flows grad from loss to y to `gathered`, which is a concat of shards. PyTorch's grad-splitting on concat mimics reduce-scatter: each shard receives exactly the slice of the full gradient that corresponds to its rows. In a real cluster the reduce part sums across ranks; here each rank's copy is already global because we're a single process."
+    },
+    {
+      "line_range": [32, 34],
+      "title": "Each rank keeps only its slice",
+      "explanation": "Print statements confirm every shard holds shard_size=16 parameters and a gradient of matching shape. No rank ever holds the full 64-element weight for longer than the forward pass."
+    },
+    {
+      "line_range": [36, 41],
+      "title": "Equivalence with the unsharded layer",
+      "explanation": "Concatenating per-shard grads reproduces the unsharded reference gradient exactly. This is the correctness claim of ZeRO-3: sharding changes the memory layout, not the optimization trajectory."
+    },
+    {
+      "line_range": [43, 46],
+      "title": "Why bother",
+      "explanation": "Per-rank storage dropped from in_f*out_f = 64 to shard_size = 16 — a 4x memory saving that generalizes to 1/N. At trillion-parameter scale this is the difference between fitting the model and not."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

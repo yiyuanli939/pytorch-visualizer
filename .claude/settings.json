@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls /Users/yiyuanli02/Documents/Document/Work/CS/Vibecoding/pytorch-visualizer/.venv/bin/python*)",
+      "Bash(./.venv/bin/python -c ' *)"
+    ]
+  }
+}

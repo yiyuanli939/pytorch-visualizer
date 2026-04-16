@@ -1,0 +1,71 @@
+{
+  "slug": "lstm-cell",
+  "title": "LSTM Cell Forward Step",
+  "description": "One forward step of an LSTM cell with input, forget, cell, and output gates computing next hidden and cell states.",
+  "track": "lstm",
+  "tags": ["rnn", "lstm", "gates", "sequence-modeling"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/lstm/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/lstm/__init__.py",
+    "paper_title": "Long Short-Term Memory",
+    "paper_url": "https://www.bioinf.jku.at/publications/older/2604.pdf"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "beginner",
+  "prerequisites": [],
+  "key_concepts": [
+    "Cell state c carries long-range information with additive updates, avoiding vanishing gradients",
+    "A single linear map produces all four pre-activations which are then chunked",
+    "Forget gate f scales old cell state, input gate i scales new candidate g",
+    "Output gate o gates the tanh of the updated cell state to form the hidden state"
+  ],
+  "learning_objectives": [
+    "Compute the four LSTM gates from the fused input+hidden projection",
+    "Combine f*c + i*tanh(g) to update the cell state",
+    "Produce h_next = o * tanh(c_next) and see how h and c play different roles"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\nbatch, input_size, hidden_size = 2, 4, 8\n\n# Two linear maps, jointly producing all four gate pre-activations.\nhidden_lin = nn.Linear(hidden_size, 4 * hidden_size)\ninput_lin = nn.Linear(input_size, 4 * hidden_size, bias=False)\n\n# One timestep's input and previous (h, c).\nx = torch.randn(batch, input_size)\nh = torch.zeros(batch, hidden_size)\nc = torch.zeros(batch, hidden_size)\n\n# Fused projection: shape [batch, 4*hidden].\nifgo = hidden_lin(h) + input_lin(x)\n\n# Split into four gate streams of size [batch, hidden].\ni_pre, f_pre, g_pre, o_pre = ifgo.chunk(4, dim=-1)\n\n# Gate activations.\ni_gate = torch.sigmoid(i_pre)    # how much new info to admit\nf_gate = torch.sigmoid(f_pre)    # how much old cell state to keep\ng = torch.tanh(g_pre)            # candidate cell update in (-1, 1)\no_gate = torch.sigmoid(o_pre)    # how much cell state to expose\n\n# Additive cell-state update: no repeated matmul => gradients flow.\nc_next = f_gate * c + i_gate * g\nh_next = o_gate * torch.tanh(c_next)\n\nprint(h_next.shape, c_next.shape)\n",
+  "annotations": [
+    {
+      "line_range": [1, 6],
+      "title": "Setup",
+      "explanation": "Tiny dimensions so the gate tensors are easy to inspect. input_size and hidden_size differ to show that the two linear maps have different input widths."
+    },
+    {
+      "line_range": [8, 10],
+      "title": "Fused gate projections",
+      "explanation": "Instead of four separate 2-way projections, we make one wide Linear with 4*hidden outputs. The hidden-to-hidden map keeps its bias; the input map drops bias to avoid double-counting. This is the standard LSTM speed trick."
+    },
+    {
+      "line_range": [12, 15],
+      "title": "Previous state",
+      "explanation": "h is what downstream layers consume; c is the protected long-term memory that only the gates touch. Both start at zero for the first step."
+    },
+    {
+      "line_range": [17, 21],
+      "title": "Pre-activations and chunk",
+      "explanation": "Summing the two linear outputs gives a single [batch, 4*hidden] tensor; chunk(4) splits it into i, f, g, o. Ordering is a convention; the cell simply has to be consistent."
+    },
+    {
+      "line_range": [23, 27],
+      "title": "Gate activations",
+      "explanation": "Three sigmoids act as soft 0/1 valves; g uses tanh because it is an additive *value* not a gate. Sigmoid-on-gate + tanh-on-value is the core LSTM design."
+    },
+    {
+      "line_range": [29, 31],
+      "title": "Cell-state update",
+      "explanation": "c_next = f*c + i*g is purely additive: the Jacobian along the time axis is diag(f), so if f stays near 1 the gradient can flow for hundreds of steps without vanishing. This is why LSTMs learn long-range dependencies."
+    },
+    {
+      "line_range": [31, 33],
+      "title": "Hidden-state read-out",
+      "explanation": "h_next squashes c through tanh and gates it with o. The hidden state is a *view* of the cell state chosen by the output gate; the cell can carry information it chooses not to expose."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

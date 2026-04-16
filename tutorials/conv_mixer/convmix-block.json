@@ -1,0 +1,66 @@
+{
+  "slug": "convmix-block",
+  "title": "ConvMixer Block",
+  "description": "A ConvMixer layer mixes spatial info with a depthwise conv (+ residual) and channel info with a pointwise conv, both wrapped in GELU + BatchNorm.",
+  "track": "conv_mixer",
+  "tags": ["cnn", "conv-mixer", "depthwise", "patches"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/conv_mixer/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/conv_mixer/__init__.py",
+    "paper_title": "Patches Are All You Need?",
+    "paper_url": "https://arxiv.org/abs/2201.09792"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "intermediate",
+  "prerequisites": ["resnet-residual-block"],
+  "key_concepts": [
+    "ConvMixer separates spatial mixing (depthwise conv over a large kernel) from channel mixing (1x1 pointwise conv)",
+    "The residual connection wraps only the spatial (depthwise) stage — channel mixing has no skip",
+    "GELU + BatchNorm are applied after each conv, unlike the LayerNorm+GELU used by transformers",
+    "With patch embedding up front, the architecture never leaves the 'one token per patch' grid"
+  ],
+  "learning_objectives": [
+    "Implement a depthwise conv with groups=channels",
+    "Add the residual only around the spatial mixing stage",
+    "Chain depthwise and pointwise convs into one ConvMixer block"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass ConvMixerBlock(nn.Module):\n    def __init__(self, dim, kernel_size=5):\n        super().__init__()\n        # Depthwise: one filter per channel (groups=dim), large receptive field\n        self.dw_conv = nn.Conv2d(\n            dim, dim, kernel_size,\n            groups=dim, padding=kernel_size // 2,\n        )\n        self.dw_bn = nn.BatchNorm2d(dim)\n        # Pointwise: 1x1 conv mixes across channels\n        self.pw_conv = nn.Conv2d(dim, dim, kernel_size=1)\n        self.pw_bn = nn.BatchNorm2d(dim)\n\n    def forward(self, x):\n        # Spatial mixing stage, wrapped in a residual\n        h = F.gelu(self.dw_conv(x))\n        h = self.dw_bn(h)\n        x = x + h\n        # Channel mixing stage, no residual\n        x = F.gelu(self.pw_conv(x))\n        x = self.pw_bn(x)\n        return x\n\ntorch.manual_seed(0)\ndim = 16          # channels (= 'embedding dim' in ConvMixer terms)\npatches = 8       # 8x8 grid of patch tokens\n\n# Pretend patch embedding: one 'token' per spatial position, dim channels\nx = torch.randn(2, dim, patches, patches)\n\nblock = ConvMixerBlock(dim=dim, kernel_size=5).eval()\ny = block(x)\n\nprint('input :', x.shape)\nprint('output:', y.shape)\nprint('delta :', (y - x).abs().mean().item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 3],
+      "title": "Imports",
+      "explanation": "Just torch and F. ConvMixer is one of the simplest image architectures — it fits in a single nn.Module."
+    },
+    {
+      "line_range": [5, 12],
+      "title": "Depthwise convolution",
+      "explanation": "groups=dim makes this a depthwise conv: each of the `dim` channels is convolved independently with its own kernel. Kernel size is typically large (5, 7, or 9) so one layer sees a wide spatial context. padding=k//2 preserves spatial dims."
+    },
+    {
+      "line_range": [13, 16],
+      "title": "Pointwise 1x1 conv",
+      "explanation": "A 1x1 conv has no spatial extent — it is a per-pixel linear layer across channels. This is the 'channel mixing' half of ConvMixer, analogous to the MLP in a transformer block."
+    },
+    {
+      "line_range": [18, 22],
+      "title": "Spatial mixing with residual",
+      "explanation": "Run depthwise -> GELU -> BN, then add back the input. ConvMixer's key design choice: the residual wraps only the *spatial* stage. This lets the depthwise conv act as a refinement over the current token grid."
+    },
+    {
+      "line_range": [23, 26],
+      "title": "Channel mixing without residual",
+      "explanation": "The pointwise stage has *no* skip connection. Because the depthwise branch already preserves the identity, the pointwise conv is free to replace features entirely. Output shape equals input shape (B, dim, H, W)."
+    },
+    {
+      "line_range": [28, 39],
+      "title": "Forward on a tiny patch grid",
+      "explanation": "We skip the patch-embedding conv (which would split a real image into a dim-channel grid) and feed the block random 'patches' directly. The non-zero delta confirms the block transformed x; the matching shape confirms the block can be stacked N times to build a full ConvMixer."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

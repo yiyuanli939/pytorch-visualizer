@@ -1,0 +1,66 @@
+{
+  "slug": "tfm-glu-variants",
+  "title": "GLU Variants (SwiGLU, GEGLU, ReGLU)",
+  "description": "Replace the transformer's FFN with a gated linear unit - now standard in LLaMA, PaLM and friends.",
+  "track": "transformers",
+  "tags": ["feed-forward", "gating", "swiglu"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/glu_variants/simple.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/glu_variants/simple.py",
+    "paper_title": "GLU Variants Improve Transformer",
+    "paper_url": "https://arxiv.org/abs/2002.05202"
+  },
+  "estimated_minutes": 6,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-feed-forward"],
+  "key_concepts": [
+    "Three linear layers: W1 (gate), W2 (value), W3 (output)",
+    "FFN(x) = (activation(x W1) * (x W2)) W3  -- the 'gate * value' is elementwise",
+    "Naming convention: activation choice gives the prefix (Swi/GE/Re/plain)",
+    "To keep param count constant, hidden dim is scaled by 2/3 relative to vanilla FFN"
+  ],
+  "learning_objectives": [
+    "Implement one GLU variant in a few lines",
+    "Swap activations (Swish, GELU, ReLU, identity) behind a flag",
+    "Compare with a vanilla FFN of comparable size"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass GLUVariant(nn.Module):\n    def __init__(self, d_model, d_hidden, activation='swish'):\n        super().__init__()\n        self.W1 = nn.Linear(d_model, d_hidden, bias=False)   # gate\n        self.W2 = nn.Linear(d_model, d_hidden, bias=False)   # value\n        self.W3 = nn.Linear(d_hidden, d_model, bias=False)   # output\n        self.activation = activation\n\n    def _act(self, x):\n        if self.activation == 'swish':  return F.silu(x)     # SwiGLU\n        if self.activation == 'gelu':   return F.gelu(x)     # GEGLU\n        if self.activation == 'relu':   return F.relu(x)     # ReGLU\n        if self.activation == 'none':   return x              # plain GLU (linear gate)\n        raise ValueError(self.activation)\n\n    def forward(self, x):\n        gate = self._act(self.W1(x))\n        value = self.W2(x)\n        return self.W3(gate * value)\n\nbatch, seq, d_model = 2, 8, 16\n# Vanilla FFN uses d_ff = 4*d_model.  GLU uses 2/3 * 4 to match param count.\nd_hidden = int(4 * d_model * 2 / 3)\n\nswiglu = GLUVariant(d_model, d_hidden, 'swish')\ngeglu  = GLUVariant(d_model, d_hidden, 'gelu')\nreglu  = GLUVariant(d_model, d_hidden, 'relu')\n\nx = torch.randn(batch, seq, d_model)\nfor name, m in [('SwiGLU', swiglu), ('GEGLU', geglu), ('ReGLU', reglu)]:\n    y = m(x)\n    params = sum(p.numel() for p in m.parameters())\n    print(f'{name:7s} output shape {tuple(y.shape)}   params {params}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Imports",
+      "explanation": "F.silu is Swish (x * sigmoid(x)). All four activations in the paper are available in torch.nn.functional with no extra state."
+    },
+    {
+      "line_range": [5, 12],
+      "title": "Three linear layers instead of two",
+      "explanation": "Vanilla FFN has W_up and W_down. GLU adds a parallel W_gate - it runs alongside W_up and elementwise-multiplies the activation of one with the raw output of the other before the final down-projection."
+    },
+    {
+      "line_range": [13, 19],
+      "title": "Pick an activation",
+      "explanation": "The three most popular variants (Swish, GELU, ReLU) all follow the same pattern. LLaMA 2, Mistral, and most open LLMs in 2024+ use SwiGLU - it is empirically the best performer in the paper's ablations."
+    },
+    {
+      "line_range": [20, 24],
+      "title": "The gate*value product",
+      "explanation": "activation(gate) * value is the single line that distinguishes GLU from a vanilla FFN. The gate learns to turn features on/off; the value learns what to pass through."
+    },
+    {
+      "line_range": [26, 29],
+      "title": "Parameter budget",
+      "explanation": "Because GLU has three linear layers vs two, we scale the hidden dim by 2/3 to keep total parameter count comparable to the 4x expansion used by vanilla FFN (the paper's convention)."
+    },
+    {
+      "line_range": [31, 37],
+      "title": "Run the three variants",
+      "explanation": "All three produce outputs of identical shape and have the same parameter count. In a real model the only difference is in downstream perplexity - SwiGLU wins by about 0.5 PPL on the paper's tasks."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

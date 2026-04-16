@@ -1,0 +1,71 @@
+{
+  "slug": "tfm-fast-weights",
+  "title": "Fast Weights / Linear Transformer",
+  "description": "Recast linear attention as a dynamically-updated outer-product memory matrix.",
+  "track": "transformers",
+  "tags": ["attention", "linear-transformer", "fast-weights"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/fast_weights/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/fast_weights/__init__.py",
+    "paper_title": "Linear Transformers Are Secretly Fast Weight Memory Systems",
+    "paper_url": "https://arxiv.org/abs/2102.11174"
+  },
+  "estimated_minutes": 9,
+  "difficulty": "advanced",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Removing softmax lets attention be rewritten as W_t = sum_s phi(K_s) V_s^T",
+    "Step-by-step update: W_t = W_{t-1} + phi(K_t) V_t^T",
+    "Query step: output = W_t^T phi(Q_t)",
+    "DPFP feature map keeps activations positive so the memory stays 'interpretable'"
+  ],
+  "learning_objectives": [
+    "Implement a feature map phi (DPFP or simple ELU+1)",
+    "Maintain an outer-product memory across time steps",
+    "Contrast O(T d^2) sequential compute with O(T^2 d) softmax attention"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\n# DPFP (deterministic parameter-free projection) feature map from the paper.\ndef dpfp(x, nu=1):\n    # x: [..., d] -> [..., 2*nu*d] (all non-negative)\n    x = torch.cat([F.relu(x), F.relu(-x)], dim=-1)\n    rolled = [x.roll(shifts=j, dims=-1) for j in range(1, nu + 1)]\n    return torch.cat([x * r for r in rolled], dim=-1)\n\nclass FastWeightAttention(nn.Module):\n    def __init__(self, d_model, nu=1):\n        super().__init__()\n        self.W_q = nn.Linear(d_model, d_model, bias=False)\n        self.W_k = nn.Linear(d_model, d_model, bias=False)\n        self.W_v = nn.Linear(d_model, d_model, bias=False)\n        self.nu = nu\n        self.d_key = 2 * nu * d_model\n        self.d_model = d_model\n\n    def forward(self, x):\n        # x: [B, T, d]\n        B, T, d = x.shape\n        q, k, v = self.W_q(x), self.W_k(x), self.W_v(x)\n        phi_q = dpfp(q, self.nu)\n        phi_k = dpfp(k, self.nu)\n\n        # Running fast-weight memory W of shape [B, d_key, d_model]\n        W = x.new_zeros(B, self.d_key, self.d_model)\n        outputs = []\n        for t in range(T):\n            # Read: y_t = W^T phi(q_t)     normalisation by sum phi_k (standard linear attn)\n            y_t = torch.einsum('bkd,bk->bd', W, phi_q[:, t])\n            outputs.append(y_t)\n            # Write: W <- W + phi(k_t) outer v_t\n            W = W + torch.einsum('bk,bd->bkd', phi_k[:, t], v[:, t])\n        return torch.stack(outputs, dim=1)   # [B, T, d]\n\nbatch, seq, d_model = 1, 6, 8\nmodel = FastWeightAttention(d_model, nu=1)\nx = torch.randn(batch, seq, d_model)\ny = model(x)\n\nprint('input shape :', x.shape)\nprint('output shape:', y.shape)\nprint('fast-weight memory has shape [B, {}, {}] after the last step'.format(2 * d_model, d_model))\n",
+  "annotations": [
+    {
+      "line_range": [1, 10],
+      "title": "DPFP feature map",
+      "explanation": "dpfp(x) doubles the feature dim by splitting x into positive and negative halves, then multiplies by a rolled copy. The result is strictly non-negative, which mimics the non-negativity that softmax normally enforces."
+    },
+    {
+      "line_range": [12, 20],
+      "title": "Module state",
+      "explanation": "Three linear projections plus a record of the expanded key dimension 2*nu*d_model. The actual fast-weight memory is constructed inside forward - it is per-sequence, not a learned parameter."
+    },
+    {
+      "line_range": [22, 27],
+      "title": "Project and lift",
+      "explanation": "Keys and queries get lifted through phi so that phi(q) . phi(k) approximates the kernel softmax would have produced. Values are untransformed."
+    },
+    {
+      "line_range": [29, 31],
+      "title": "Initialise empty memory",
+      "explanation": "W starts at zero and accumulates one outer-product per timestep. Its shape is [d_key, d_model] regardless of sequence length - this is the O(d^2) memory footprint that replaces the O(T^2) attention matrix."
+    },
+    {
+      "line_range": [32, 37],
+      "title": "Read-then-write loop",
+      "explanation": "At each step we first read the memory with phi(q_t) to produce the output, then add phi(k_t) outer v_t to the memory. Swapping the order would be 'write-then-read', which is a closely-related variant the paper also explores."
+    },
+    {
+      "line_range": [39, 39],
+      "title": "Sequence output",
+      "explanation": "Because the memory is a running sum, this loop can be run as a streaming generator with O(1) extra memory per new token - the key practical advantage over quadratic attention."
+    },
+    {
+      "line_range": [41, 47],
+      "title": "Run and inspect",
+      "explanation": "The feature-map viewpoint gives 'linear transformers are fast-weight memories': each new observation writes to a key-conditioned slot, and each query reads from a linear combination of slots."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

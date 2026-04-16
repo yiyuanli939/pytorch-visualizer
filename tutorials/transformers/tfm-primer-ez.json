@@ -1,0 +1,61 @@
+{
+  "slug": "tfm-primer-ez",
+  "title": "Primer EZ: Squared ReLU + MDHA",
+  "description": "Two tiny architectural changes found by evolutionary search: Squared ReLU in FFN, depthwise conv on Q/K/V.",
+  "track": "transformers",
+  "tags": ["efficient", "primer"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/primer_ez/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/primer_ez/__init__.py",
+    "paper_title": "Primer: Searching for Efficient Transformers for Language Modeling",
+    "paper_url": "https://arxiv.org/abs/2109.08668"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-mha", "tfm-feed-forward"],
+  "key_concepts": [
+    "Squared ReLU: max(x, 0)^2 - a strictly stronger-curving activation than ReLU",
+    "Multi-DConv-Head Attention: a depthwise 1D conv applied to each of Q, K, V after the projection",
+    "Both modifications are drop-in replacements with minimal parameter overhead",
+    "The paper finds ~40% compute savings for matched perplexity on LM tasks"
+  ],
+  "learning_objectives": [
+    "Implement Squared ReLU",
+    "Add a depthwise Conv1d to the Q/K/V path",
+    "Verify the modified block still produces the right output shape"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nimport math\n\ndef squared_relu(x):\n    return F.relu(x) ** 2\n\nclass MDHA(nn.Module):\n    \"\"\"Multi-DConv-Head Attention: adds depthwise conv to Q, K, V.\"\"\"\n    def __init__(self, d_model, heads, conv_k=3):\n        super().__init__()\n        self.heads, self.d_head = heads, d_model // heads\n        self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)\n        self.proj = nn.Linear(d_model, d_model, bias=False)\n        # Depthwise Conv1d: groups == channels means each channel gets its own 1D kernel.\n        self.dconv_q = nn.Conv1d(d_model, d_model, conv_k, padding=conv_k // 2, groups=d_model)\n        self.dconv_k = nn.Conv1d(d_model, d_model, conv_k, padding=conv_k // 2, groups=d_model)\n        self.dconv_v = nn.Conv1d(d_model, d_model, conv_k, padding=conv_k // 2, groups=d_model)\n\n    def forward(self, x):\n        B, T, D = x.shape\n        q, k, v = self.qkv(x).chunk(3, dim=-1)\n        # Depthwise conv expects [B, C, T].  Each channel is convolved independently.\n        q = self.dconv_q(q.transpose(1, 2)).transpose(1, 2)\n        k = self.dconv_k(k.transpose(1, 2)).transpose(1, 2)\n        v = self.dconv_v(v.transpose(1, 2)).transpose(1, 2)\n        q = q.view(B, T, self.heads, self.d_head).transpose(1, 2)\n        k = k.view(B, T, self.heads, self.d_head).transpose(1, 2)\n        v = v.view(B, T, self.heads, self.d_head).transpose(1, 2)\n        s = (q @ k.transpose(-2, -1)) / math.sqrt(self.d_head)\n        a = F.softmax(s, dim=-1)\n        o = (a @ v).transpose(1, 2).reshape(B, T, D)\n        return self.proj(o)\n\nclass PrimerFFN(nn.Module):\n    def __init__(self, d_model, d_ff):\n        super().__init__()\n        self.fc1 = nn.Linear(d_model, d_ff)\n        self.fc2 = nn.Linear(d_ff, d_model)\n\n    def forward(self, x):\n        return self.fc2(squared_relu(self.fc1(x)))\n\nbatch, seq, d_model, heads = 1, 8, 16, 2\nattn = MDHA(d_model, heads)\nffn = PrimerFFN(d_model, 64)\nx = torch.randn(batch, seq, d_model)\ny = ffn(attn(x))\n\nprint('MDHA out shape  :', attn(x).shape)\nprint('FFN  out shape  :', y.shape)\nprint('squared ReLU on [-1, 0, 1, 2]:', squared_relu(torch.tensor([-1., 0., 1., 2.])).tolist())\n",
+  "annotations": [
+    {
+      "line_range": [1, 7],
+      "title": "Squared ReLU",
+      "explanation": "One-line activation: zero for negatives, quadratic for positives. Stronger curvature than ReLU lets the FFN express sharper non-linearities with the same parameter count, which matters most early in training."
+    },
+    {
+      "line_range": [9, 19],
+      "title": "MDHA projections",
+      "explanation": "Standard fused Q/K/V Linear, plus three depthwise Conv1d layers - one per tensor. Depthwise means groups == channels, so each feature has its own small kernel (here size 3) independent of the others."
+    },
+    {
+      "line_range": [21, 34],
+      "title": "Forward pass",
+      "explanation": "After the QKV Linear we transpose to [B, C, T] for the Conv1d, then transpose back. The conv gives each Q/K/V value a tiny local-neighborhood mix before softmax - injecting locality the Linear alone can't."
+    },
+    {
+      "line_range": [36, 43],
+      "title": "Primer FFN",
+      "explanation": "Identical to a vanilla FFN but with squared_relu swapped in for relu/gelu. Because it needs no extra parameters, dropping it into an existing codebase is a one-line change."
+    },
+    {
+      "line_range": [45, 52],
+      "title": "Run it",
+      "explanation": "Output shapes match a vanilla transformer block's - Primer EZ is compute-equivalent in shape and only adds O(d_model * conv_k) params for the depthwise convs. The paper reports consistent perplexity wins on LM benchmarks with this tiny overhead."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,66 @@
+{
+  "slug": "resnet-residual-block",
+  "title": "ResNet Residual Block",
+  "description": "A residual block adds the input to a two-layer conv stack, letting gradients flow and enabling training of very deep networks.",
+  "track": "resnet",
+  "tags": ["cnn", "resnet", "residual", "skip-connection"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/resnet/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/resnet/__init__.py",
+    "paper_title": "Deep Residual Learning for Image Recognition",
+    "paper_url": "https://arxiv.org/abs/1512.03385"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "beginner",
+  "prerequisites": [],
+  "key_concepts": [
+    "A residual block learns F(x) and outputs F(x) + x, so the identity is trivially representable",
+    "When channels or spatial size change, the shortcut must be a 1x1 projection conv",
+    "BatchNorm follows each conv; ReLU is applied after the first BN and after the add",
+    "Skip connections fix the degradation problem in very deep plain networks"
+  ],
+  "learning_objectives": [
+    "Build a residual block from two 3x3 convs with BatchNorm",
+    "Handle the shortcut path for matching vs mismatched shapes",
+    "Run a forward pass on a tiny feature map and inspect the residual add"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass ResidualBlock(nn.Module):\n    def __init__(self, in_ch, out_ch, stride=1):\n        super().__init__()\n        self.conv1 = nn.Conv2d(in_ch, out_ch, 3, stride=stride, padding=1, bias=False)\n        self.bn1 = nn.BatchNorm2d(out_ch)\n        self.conv2 = nn.Conv2d(out_ch, out_ch, 3, stride=1, padding=1, bias=False)\n        self.bn2 = nn.BatchNorm2d(out_ch)\n        if stride != 1 or in_ch != out_ch:\n            self.shortcut = nn.Sequential(\n                nn.Conv2d(in_ch, out_ch, 1, stride=stride, bias=False),\n                nn.BatchNorm2d(out_ch),\n            )\n        else:\n            self.shortcut = nn.Identity()\n\n    def forward(self, x):\n        identity = self.shortcut(x)\n        out = F.relu(self.bn1(self.conv1(x)))\n        out = self.bn2(self.conv2(out))\n        out = out + identity\n        return F.relu(out)\n\ntorch.manual_seed(0)\nblock_same = ResidualBlock(in_ch=8, out_ch=8, stride=1).eval()\nblock_down = ResidualBlock(in_ch=8, out_ch=16, stride=2).eval()\n\nx = torch.randn(2, 8, 8, 8)\ny_same = block_same(x)\ny_down = block_down(x)\n\nprint('input :', x.shape)\nprint('same  :', y_same.shape)\nprint('down  :', y_down.shape)\n",
+  "annotations": [
+    {
+      "line_range": [1, 3],
+      "title": "Imports",
+      "explanation": "Only torch, nn, and F. The block is a plain nn.Module; no external helpers needed."
+    },
+    {
+      "line_range": [5, 10],
+      "title": "Two 3x3 conv path",
+      "explanation": "The residual branch is two 3x3 convs with BatchNorm. Only the first conv carries the stride (if any), so a stride-2 block halves spatial size once. bias=False because BatchNorm absorbs the bias term."
+    },
+    {
+      "line_range": [11, 17],
+      "title": "Shortcut: identity or 1x1 projection",
+      "explanation": "When stride>1 or channel count changes, the input cannot be added directly. A 1x1 conv with matching stride projects x to the right shape. Otherwise we use nn.Identity so the shortcut is literally 'pass x through'."
+    },
+    {
+      "line_range": [19, 25],
+      "title": "Forward: F(x) + x then ReLU",
+      "explanation": "Compute the shortcut first, then the residual branch, then add. The final ReLU is post-addition — this is the 'original' ResNet ordering from the 2015 paper. Gradients now have a direct path through the identity even if the conv branch's gradients vanish."
+    },
+    {
+      "line_range": [27, 29],
+      "title": "Instantiate two variants",
+      "explanation": "block_same keeps 8 channels at 8x8 (identity shortcut). block_down projects 8->16 channels and halves spatial to 4x4 (1x1 conv shortcut). eval() disables BatchNorm's running-stat updates so the forward is deterministic."
+    },
+    {
+      "line_range": [31, 37],
+      "title": "Forward pass",
+      "explanation": "A batch of 2 images, 8 channels, 8x8. After block_same the shape is preserved; after block_down channels double and spatial halves. This channel-doubling/spatial-halving pattern is repeated at every ResNet stage."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

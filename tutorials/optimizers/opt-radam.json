@@ -1,0 +1,65 @@
+{
+  "slug": "opt-radam",
+  "title": "RAdam — Rectified Adam",
+  "description": "Adam with a closed-form variance-rectification term that disables adaptive scaling until it is statistically reliable.",
+  "track": "optimizers",
+  "tags": ["optimizer", "adam", "radam", "variance"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/optimizers/radam.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/optimizers/radam.py",
+    "paper_title": "On the Variance of the Adaptive Learning Rate and Beyond",
+    "paper_url": "https://arxiv.org/abs/1908.03265"
+  },
+  "estimated_minutes": 9,
+  "difficulty": "advanced",
+  "prerequisites": ["opt-adam"],
+  "key_concepts": [
+    "rho_inf = 2/(1-beta2) - 1, rho_t = rho_inf - 2*t*beta2^t/(1-beta2^t)",
+    "When rho_t > 4, rectification r_t = sqrt(((rho_t-4)(rho_t-2)rho_inf)/((rho_inf-4)(rho_inf-2)rho_t)) scales the adaptive step",
+    "When rho_t <= 4 the adaptive scaling is disabled — take a plain-momentum SGD step instead"
+  ],
+  "learning_objectives": [
+    "Compute rho_inf and rho_t for each step",
+    "Switch between the SGD-momentum branch and the rectified-adaptive branch",
+    "See rho_t cross the threshold of 4 and the optimizer transition"
+  ],
+  "code": "import math\nimport torch\n\ntorch.manual_seed(0)\n\ntheta = torch.tensor([1.0, -2.0], requires_grad=True)\nlr = 0.1\nbeta1, beta2, eps = 0.9, 0.999, 1e-8\nm = torch.zeros_like(theta)\nv = torch.zeros_like(theta)\n\nrho_inf = 2.0 / (1.0 - beta2) - 1.0\nprint(f'rho_inf = {rho_inf:.2f}')\n\nfor t in range(1, 7):\n    loss = 0.5 * (theta ** 2).sum()\n    loss.backward()\n    g = theta.grad\n\n    m = beta1 * m + (1 - beta1) * g\n    v = beta2 * v + (1 - beta2) * g * g\n    m_hat = m / (1 - beta1 ** t)\n\n    rho_t = rho_inf - 2.0 * t * (beta2 ** t) / (1.0 - beta2 ** t)\n\n    with torch.no_grad():\n        if rho_t > 4.0:\n            v_hat = v / (1 - beta2 ** t)\n            r = math.sqrt(((rho_t - 4) * (rho_t - 2) * rho_inf) /\n                          ((rho_inf - 4) * (rho_inf - 2) * rho_t))\n            theta -= lr * r * m_hat / (torch.sqrt(v_hat) + eps)\n            branch = 'adaptive'\n        else:\n            theta -= lr * m_hat  # plain momentum SGD\n            branch = 'SGD-momentum'\n        theta.grad.zero_()\n\n    print(f'step {t}: rho_t={rho_t:.2f}  branch={branch}  theta={theta.detach().tolist()}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 12],
+      "title": "rho_inf is a constant",
+      "explanation": "With beta2=0.999, rho_inf = 1999. It represents the 'asymptotic' degrees of freedom of the variance estimate — a property of the EMA decay alone."
+    },
+    {
+      "line_range": [14, 22],
+      "title": "Standard m and v updates",
+      "explanation": "m and v are updated like Adam. We still bias-correct m (m_hat). But whether we bias-correct v depends on which branch we take next."
+    },
+    {
+      "line_range": [24, 24],
+      "title": "rho_t — 'effective sample size'",
+      "explanation": "This grows with t. At t=1 it is small (the variance estimate is unreliable); as t increases it rises toward rho_inf. The paper says: only trust the adaptive denominator once rho_t > 4."
+    },
+    {
+      "line_range": [26, 32],
+      "title": "Branch 1: adaptive with rectification",
+      "explanation": "Compute the closed-form r_t — it fixes the variance of the adaptive step to be constant across training. So the effective step never over-corrects, replacing ad-hoc warmup with a principled factor."
+    },
+    {
+      "line_range": [33, 34],
+      "title": "Branch 2: SGD with momentum",
+      "explanation": "Early on, rho_t is too small to trust — we skip the adaptive denominator entirely and take a plain momentum step. No sqrt, no divide-by-zero worries, no bad warmup behavior."
+    },
+    {
+      "line_range": [37, 37],
+      "title": "Watch the transition",
+      "explanation": "Print rho_t each step. With beta2=0.999 you stay on the SGD-momentum branch for many steps (rho_t starts near 0 and crawls up). That is exactly why practitioners observed Adam benefits from warmup — RAdam just makes it automatic."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,71 @@
+{
+  "slug": "sample-nucleus",
+  "title": "Nucleus (Top-p) Sampling",
+  "description": "Keep the smallest set of tokens whose cumulative probability exceeds p. Adapts the candidate size to how peaked the distribution is.",
+  "track": "sampling",
+  "tags": ["sampling", "decoding", "language-models", "nucleus", "top-p"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/sampling/nucleus.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/sampling/nucleus.py",
+    "paper_title": "The Curious Case of Neural Text Degeneration",
+    "paper_url": "https://arxiv.org/abs/1904.09751"
+  },
+  "estimated_minutes": 6,
+  "difficulty": "intermediate",
+  "prerequisites": ["sample-top-k"],
+  "key_concepts": [
+    "Sort probabilities descending, take the smallest prefix whose cumulative probability \u2265 p, mask the rest",
+    "Unlike top-K which uses a fixed candidate count, top-p adapts: peaked distributions pick few tokens, flat ones pick many",
+    "This preserves the probability mass structure of the model: hard-coded K can throw away meaningful tail tokens or keep junk when the model is unsure",
+    "Implementation trick: work on sorted probabilities, mark kept entries, then scatter the mask back to original positions"
+  ],
+  "learning_objectives": [
+    "Compute the cumulative distribution of sorted probabilities",
+    "Produce a keep-mask via cumprob \u2265 p, shifted to always include the top-1 token",
+    "Scatter the mask back to the original token ordering before sampling"
+  ],
+  "code": "import torch\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nvocab_size, p = 10, 0.9\n\n# Logits with a moderately long tail\nlogits = torch.tensor([3.0, 2.5, 2.0, 1.5, 1.0, 0.5, 0.0, -0.5, -1.0, -1.5])\n\ndef nucleus_sample(logits, p, n=1):\n    probs = F.softmax(logits, dim=-1)\n    # Sort descending so the nucleus is a prefix of the sorted array.\n    sorted_probs, sorted_idx = torch.sort(probs, descending=True)\n    cumprobs = sorted_probs.cumsum(dim=-1)\n    # Keep tokens while cumulative mass is still below p, PLUS the token that crossed.\n    # Equivalently: drop tokens whose cumprob - their_own_prob >= p.\n    drop = (cumprobs - sorted_probs) >= p\n    # Always keep at least the top-1 token.\n    drop[..., 0] = False\n    # Build a mask in original token order.\n    drop_in_orig = torch.zeros_like(drop)\n    drop_in_orig.scatter_(-1, sorted_idx, drop)\n    # Zero out dropped logits via -inf and renormalize.\n    filtered = torch.where(drop_in_orig, torch.full_like(logits, float('-inf')), logits)\n    probs_filt = F.softmax(filtered, dim=-1)\n    return torch.multinomial(probs_filt, n, replacement=True), probs_filt\n\nidx, probs_filt = nucleus_sample(logits, p, n=2000)\nkept = (probs_filt > 0).sum().item()\n\nprint(f'p={p}  kept tokens: {kept} / {vocab_size}')\nprint('kept probs:', [round(x, 3) for x in probs_filt[probs_filt > 0].tolist()])\nprint('empirical counts:', torch.bincount(idx, minlength=vocab_size).tolist())\n\n# With a flatter distribution, nucleus keeps MORE tokens automatically.\nflat_logits = torch.zeros(vocab_size)\n_, pf = nucleus_sample(flat_logits, p=0.9)\nprint('flat-logits kept:', (pf > 0).sum().item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 5],
+      "title": "Setup",
+      "explanation": "p=0.9 means 'keep enough top tokens to cover 90% of probability mass'. The candidate count is not fixed \u2014 it's whatever the model needs."
+    },
+    {
+      "line_range": [7, 8],
+      "title": "Fixed logits",
+      "explanation": "A moderate gradient. We'll see that ~3\u20135 tokens end up in the nucleus, depending on how the cumulative distribution crosses 0.9."
+    },
+    {
+      "line_range": [10, 14],
+      "title": "Sort and accumulate",
+      "explanation": "Sorting descending lets the nucleus be a simple prefix. cumprobs[i] is the total mass of the top-(i+1) tokens. The threshold p lives in this cumulative space."
+    },
+    {
+      "line_range": [15, 19],
+      "title": "The subtle drop rule",
+      "explanation": "drop = (cumprob_i - p_i) \u2265 p means 'the tokens BEFORE position i already cover p, so this one is not needed'. This shifted form guarantees we always include the token that first crosses the p threshold. Then force drop[0]=False so the top-1 is never dropped even when it alone exceeds p."
+    },
+    {
+      "line_range": [21, 23],
+      "title": "Scatter back to original order",
+      "explanation": "The drop mask lives in sorted space; scatter_ puts each mask entry back at the original vocabulary index it came from. Without this step we'd be masking the wrong tokens."
+    },
+    {
+      "line_range": [24, 26],
+      "title": "Renormalize and sample",
+      "explanation": "Masking with -inf and re-softmaxing is cleaner than multiplying by 0 and dividing \u2014 it keeps numerical behaviour consistent with top-K and temperature pipelines."
+    },
+    {
+      "line_range": [28, 37],
+      "title": "Adaptive behaviour",
+      "explanation": "With peaked logits the nucleus is small; with uniform (flat) logits the nucleus at p=0.9 keeps 9 out of 10 tokens. This adaptivity is why nucleus sampling is the default in modern LLMs over hard top-K."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

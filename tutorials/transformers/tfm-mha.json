@@ -1,0 +1,71 @@
+{
+  "slug": "tfm-mha",
+  "title": "Multi-Head Self-Attention",
+  "description": "Implement scaled dot-product multi-head self-attention with learned Q/K/V projections.",
+  "track": "transformers",
+  "tags": ["attention", "multi-head", "transformer"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/mha.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/mha.py",
+    "paper_title": "Attention Is All You Need",
+    "paper_url": "https://arxiv.org/abs/1706.03762"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "beginner",
+  "prerequisites": [],
+  "key_concepts": [
+    "Linear projections split a shared input into per-head Q, K, V subspaces",
+    "Scaled dot product: softmax(Q K^T / sqrt(d_k)) gives the attention matrix",
+    "Each head attends to different positions in parallel; outputs are concatenated",
+    "Masking replaces forbidden scores with -inf before softmax"
+  ],
+  "learning_objectives": [
+    "Reshape a [batch, seq, d_model] tensor into [batch, heads, seq, d_head]",
+    "Compute masked scaled dot-product attention",
+    "Recombine heads and apply the output projection"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nimport math\n\nbatch, seq, d_model, heads = 2, 6, 32, 4\nd_head = d_model // heads\n\n# Shared input for self-attention\nx = torch.randn(batch, seq, d_model)\n\n# Three independent linear projections for Q, K, V\nW_q = nn.Linear(d_model, d_model, bias=False)\nW_k = nn.Linear(d_model, d_model, bias=False)\nW_v = nn.Linear(d_model, d_model, bias=False)\nW_o = nn.Linear(d_model, d_model, bias=False)\n\n# Project and split heads: [B, S, D] -> [B, H, S, D_h]\ndef split_heads(t):\n    return t.view(batch, seq, heads, d_head).transpose(1, 2)\n\nq = split_heads(W_q(x))\nk = split_heads(W_k(x))\nv = split_heads(W_v(x))\n\n# Scaled dot-product scores: [B, H, S, S]\nscores = q @ k.transpose(-2, -1) / math.sqrt(d_head)\n\n# Causal mask: position i can only attend to j <= i\ncausal = torch.triu(torch.ones(seq, seq), diagonal=1).bool()\nscores = scores.masked_fill(causal, float('-inf'))\n\n# Softmax over keys, then weight the values\nattn = F.softmax(scores, dim=-1)\ncontext = attn @ v  # [B, H, S, D_h]\n\n# Recombine heads: [B, H, S, D_h] -> [B, S, D]\nout = context.transpose(1, 2).contiguous().view(batch, seq, d_model)\nout = W_o(out)\n\nprint('attn row 0 (head 0, batch 0):', attn[0, 0, 0].tolist())\nprint('output shape:', out.shape)\n",
+  "annotations": [
+    {
+      "line_range": [1, 7],
+      "title": "Setup and dimensions",
+      "explanation": "d_model is split evenly across heads, so each head operates in a d_head-dimensional subspace. Multi-head attention is essentially a parallel ensemble of low-rank attention computations."
+    },
+    {
+      "line_range": [9, 16],
+      "title": "Four learned projections",
+      "explanation": "W_q, W_k, W_v let each head specialise on different subspaces even though the input x is shared. W_o recombines the per-head outputs so downstream layers see a single d_model vector."
+    },
+    {
+      "line_range": [18, 24],
+      "title": "Reshape into [B, H, S, D_h]",
+      "explanation": "Instead of looping over heads we merge them into the batch axis. The transpose puts the head dimension second so later matmuls treat each (batch, head) pair independently."
+    },
+    {
+      "line_range": [26, 27],
+      "title": "Scaled dot product",
+      "explanation": "Dividing by sqrt(d_head) keeps the pre-softmax logits at unit variance; without it, softmax saturates for large d_head and gradients vanish. This is the single most important numerical trick in the original paper."
+    },
+    {
+      "line_range": [29, 31],
+      "title": "Causal masking",
+      "explanation": "Upper-triangular positions are forbidden for a decoder-style LM: token i must not peek at token j > i. We overwrite those scores with -inf so softmax assigns them exactly zero probability."
+    },
+    {
+      "line_range": [33, 35],
+      "title": "Softmax-weighted values",
+      "explanation": "attn[b, h, i, j] is the probability that head h at position i reads from position j. Multiplying by v averages the value vectors using these probabilities."
+    },
+    {
+      "line_range": [37, 39],
+      "title": "Head recombination + output projection",
+      "explanation": "Concatenating heads is just a transpose + view. The final W_o mixes information across heads, without which each head would be siloed."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,66 @@
+{
+  "slug": "tfm-knn",
+  "title": "kNN Language Model",
+  "description": "Interpolate a transformer LM's next-token probabilities with a kNN lookup into a memorised datastore.",
+  "track": "transformers",
+  "tags": ["retrieval", "language-model", "knn-lm"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/knn/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/knn/__init__.py",
+    "paper_title": "Generalization through Memorization: Nearest Neighbor Language Models",
+    "paper_url": "https://arxiv.org/abs/1911.00172"
+  },
+  "estimated_minutes": 8,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Datastore stores (key=context embedding, value=next token) pairs from training data",
+    "At inference, query with current context's embedding, retrieve top-k nearest keys",
+    "Convert distances to probabilities via softmax(-distance/tau)",
+    "Final distribution = lambda * p_knn + (1 - lambda) * p_lm"
+  ],
+  "learning_objectives": [
+    "Build a toy datastore of (embedding, next-token) pairs",
+    "Perform a brute-force kNN search",
+    "Interpolate the kNN distribution with the base LM's distribution"
+  ],
+  "code": "import torch\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nvocab, d_model = 20, 16\nN = 200                       # datastore size\nk = 8                         # top-k neighbors\ntau = 10.0                    # temperature for distance -> probability\nlam = 0.3                     # interpolation weight\n\n# --- Build toy datastore: (embedding, next-token) pairs ---\nkeys = torch.randn(N, d_model)                        # context embeddings\nvalues = torch.randint(0, vocab, (N,))                # next tokens\n\n# --- Simulate a base LM forward: produces (context_embed, prob_dist) ---\nquery_embed = torch.randn(1, d_model)\nlm_logits = torch.randn(1, vocab)\np_lm = F.softmax(lm_logits, dim=-1)[0]\n\n# --- kNN lookup ---\n# Squared L2 distance to every datastore entry.\ndist = ((keys - query_embed) ** 2).sum(dim=-1)        # [N]\ntopk_dist, topk_idx = dist.topk(k, largest=False)     # nearest k\ntopk_vals = values[topk_idx]                          # their next-tokens\n\n# softmax(-d / tau) turns distances into probabilities.\nneighbor_probs = F.softmax(-topk_dist / tau, dim=0)\n\n# Scatter-add into the vocab distribution.\np_knn = torch.zeros(vocab)\np_knn.scatter_add_(0, topk_vals, neighbor_probs)\n\n# --- Final interpolation ---\np_final = lam * p_knn + (1.0 - lam) * p_lm\n\nprint('top-k neighbor tokens      :', topk_vals.tolist())\nprint('neighbor probabilities     :', neighbor_probs.tolist())\nprint('p_knn top-3                :', p_knn.topk(3).indices.tolist(), p_knn.topk(3).values.tolist())\nprint('p_lm  top-3                :', p_lm.topk(3).indices.tolist(), p_lm.topk(3).values.tolist())\nprint('p_final sums to            :', p_final.sum().item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 9],
+      "title": "Hyperparameters",
+      "explanation": "tau controls how peaky the neighbor-probability distribution is (small tau -> sharp, large tau -> flat). lambda balances memory (kNN) against generalisation (LM); typical values are 0.1-0.3."
+    },
+    {
+      "line_range": [11, 13],
+      "title": "Toy datastore",
+      "explanation": "In a real system, keys come from the final-layer hidden state right before the LM head on training data, and values are the gold next token. Here we fake them with random tensors - the retrieval mechanics are identical."
+    },
+    {
+      "line_range": [15, 18],
+      "title": "Query from the base LM",
+      "explanation": "query_embed is the hidden state for the position whose next token we want to predict. lm_logits come from the base model's LM head - both are produced by the same forward pass."
+    },
+    {
+      "line_range": [20, 24],
+      "title": "Brute-force kNN",
+      "explanation": "Squared L2 is fine for exposition. Real kNN-LM uses FAISS with an approximate index on a datastore with billions of entries, because scanning all of them for every token would be prohibitively slow."
+    },
+    {
+      "line_range": [26, 31],
+      "title": "Distances -> probabilities -> vocab",
+      "explanation": "softmax over negative distances gives higher weight to closer neighbors. scatter_add_ accumulates those weights into the vocab slot their value points to - multiple neighbors with the same next-token add up."
+    },
+    {
+      "line_range": [33, 39],
+      "title": "Interpolate with the LM",
+      "explanation": "Final distribution mixes parametric (LM) and non-parametric (kNN). The paper's headline result: interpolating with a datastore of Wikipedia tokens gives big perplexity wins over the base LM alone."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

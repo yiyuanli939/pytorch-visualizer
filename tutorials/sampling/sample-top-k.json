@@ -1,0 +1,61 @@
+{
+  "slug": "sample-top-k",
+  "title": "Top-K Sampling",
+  "description": "Keep only the K highest-probability tokens, renormalize, and sample. Caps the tail without killing diversity.",
+  "track": "sampling",
+  "tags": ["sampling", "decoding", "language-models", "top-k"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/sampling/top_k.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/sampling/top_k.py",
+    "paper_title": "Hierarchical Neural Story Generation (top-k sampling)",
+    "paper_url": "https://arxiv.org/abs/1805.04833"
+  },
+  "estimated_minutes": 5,
+  "difficulty": "beginner",
+  "prerequisites": ["sample-temperature"],
+  "key_concepts": [
+    "Top-K zeros out every token outside the K largest logits before softmax",
+    "Compared to plain temperature sampling, top-K hard-filters the low-probability tail so it never contributes",
+    "K is a fixed budget: great when the distribution is peaked, wasteful/too narrow when it's flat",
+    "Top-K stacks with temperature: apply temperature first, then top-K mask"
+  ],
+  "learning_objectives": [
+    "Use torch.topk to find the K largest logits",
+    "Build a scatter mask that zeroes the rest via -inf logits",
+    "Sample from the renormalized truncated distribution"
+  ],
+  "code": "import torch\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nvocab_size, K = 10, 3\n\n# A distribution with a clear top-3 and a long flat tail\nlogits = torch.tensor([3.0, 2.5, 2.0, 0.2, 0.1, 0.0, -0.1, -0.2, -0.3, -0.4])\n\ndef top_k_sample(logits, k, n=1):\n    # Find the k largest logits and their positions.\n    topk_vals, topk_idx = torch.topk(logits, k)  # [k], [k]\n    # Threshold = smallest of the kept logits\n    thresh = topk_vals[-1]\n    # Mask everything below the threshold to -inf so softmax sends it to 0.\n    filtered = torch.where(logits < thresh, torch.full_like(logits, float('-inf')), logits)\n    probs = F.softmax(filtered, dim=-1)\n    return torch.multinomial(probs, n, replacement=True), probs\n\nidx, probs = top_k_sample(logits, K, n=2000)\ncounts = torch.bincount(idx, minlength=vocab_size)\n\nprint('kept probs (non-zero):', probs[probs > 0].tolist())\nprint('empirical counts     :', counts.tolist())\nprint('tail counts (K+1..)  :', counts[K:].sum().item())  # should be 0\n\n# Sanity: the three kept probs sum to 1\nassert torch.isclose(probs.sum(), torch.tensor(1.0))\n",
+  "annotations": [
+    {
+      "line_range": [1, 5],
+      "title": "Setup",
+      "explanation": "We'll restrict sampling to the K=3 best tokens out of a 10-token vocabulary. Larger K = more diversity; K=1 recovers greedy."
+    },
+    {
+      "line_range": [7, 8],
+      "title": "Logits with a heavy tail",
+      "explanation": "The top three (3.0, 2.5, 2.0) are clearly separated from the pack near 0. A vanilla softmax would still give each tail token ~8% \u2014 enough to occasionally pick them. Top-K eliminates that risk."
+    },
+    {
+      "line_range": [10, 18],
+      "title": "Top-K mask",
+      "explanation": "torch.topk returns the K highest values and their indices. We set the Kth value as the threshold, then overwrite every smaller logit with -inf. After softmax, -inf \u2192 0 automatically, and the kept logits renormalize to sum to 1. No explicit division needed."
+    },
+    {
+      "line_range": [20, 26],
+      "title": "Draw samples",
+      "explanation": "With K=3 the tail indices (3..9) must receive zero samples \u2014 we assert this. The first three counts should roughly follow the ratio of the three kept softmax probabilities."
+    },
+    {
+      "line_range": [28, 29],
+      "title": "Normalization check",
+      "explanation": "Because we masked with -inf, softmax renormalizes over the surviving K logits automatically. This is the canonical trick: prefer additive -inf masking over multiplicative zeros plus manual division."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

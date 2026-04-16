@@ -1,0 +1,61 @@
+{
+  "slug": "gan-dcgan",
+  "title": "DCGAN (Deep Convolutional GAN)",
+  "description": "Replace the MLPs in a GAN with (transposed) convolutions, batch norm, and LeakyReLU to generate images.",
+  "track": "gan",
+  "tags": ["gan", "convolution", "transposed-convolution", "batchnorm"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/gan/dcgan/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/gan/dcgan/__init__.py",
+    "paper_title": "Unsupervised Representation Learning with Deep Convolutional Generative Adversarial Networks",
+    "paper_url": "https://arxiv.org/abs/1511.06434"
+  },
+  "estimated_minutes": 8,
+  "difficulty": "intermediate",
+  "prerequisites": ["gan-original"],
+  "key_concepts": [
+    "Transposed convolution upsamples feature maps instead of using FC layers",
+    "BatchNorm stabilizes training of both G and D",
+    "LeakyReLU in D prevents dead neurons in the critic",
+    "Output Tanh matches images normalized to [-1, 1]"
+  ],
+  "learning_objectives": [
+    "Construct a convolutional G from a 1x1 noise vector up to an image",
+    "Construct a mirrored convolutional D down to a 1x1 logit",
+    "Run a single update step end-to-end"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\nbatch = 2\nz_dim = 16  # latent channels\n\n# Generator: 1x1 noise -> 16x16 image, 1 channel\nG = nn.Sequential(\n    nn.ConvTranspose2d(z_dim, 16, 4, 1, 0),        # 1 -> 4\n    nn.BatchNorm2d(16), nn.ReLU(True),\n    nn.ConvTranspose2d(16, 8, 4, 2, 1),             # 4 -> 8\n    nn.BatchNorm2d(8), nn.ReLU(True),\n    nn.ConvTranspose2d(8, 1, 4, 2, 1),              # 8 -> 16\n    nn.Tanh(),\n)\n\n# Discriminator: 16x16 image -> 1x1 logit (mirror of G)\nD = nn.Sequential(\n    nn.Conv2d(1, 8, 4, 2, 1),                        # 16 -> 8\n    nn.LeakyReLU(0.2, True),\n    nn.Conv2d(8, 16, 4, 2, 1),                       # 8 -> 4\n    nn.BatchNorm2d(16), nn.LeakyReLU(0.2, True),\n    nn.Conv2d(16, 1, 4, 1, 0),                       # 4 -> 1\n)\n\n# Sample noise shaped [B, z_dim, 1, 1] — note the spatial 1x1\nz = torch.randn(batch, z_dim, 1, 1)\nfake = G(z)\nprint('fake shape:', fake.shape)  # [2, 1, 16, 16]\n\n# A pretend real image in [-1, 1]\nreal = torch.tanh(torch.randn(batch, 1, 16, 16))\n\n# One combined loss demo using BCE-with-logits\nbce = nn.BCEWithLogitsLoss()\nd_real = D(real).view(batch, -1).mean(1, keepdim=True)\nd_fake = D(fake.detach()).view(batch, -1).mean(1, keepdim=True)\nloss_d = bce(d_real, torch.ones_like(d_real)) + bce(d_fake, torch.zeros_like(d_fake))\n\nloss_d.backward()\nprint('loss_d', loss_d.item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 6],
+      "title": "Tiny image setup",
+      "explanation": "We generate 16x16 single-channel images (the paper used 64x64). z_dim is channels, not a flat vector — DCGAN treats the latent as a 1x1 feature map so the whole pipeline is convolutional."
+    },
+    {
+      "line_range": [8, 16],
+      "title": "Convolutional generator",
+      "explanation": "ConvTranspose2d with stride=2 doubles spatial size per layer: 1 -> 4 -> 8 -> 16. BatchNorm + ReLU between layers stabilize training. The final Tanh keeps outputs in [-1, 1] to match image normalization."
+    },
+    {
+      "line_range": [18, 25],
+      "title": "Mirrored discriminator",
+      "explanation": "D is the structural inverse of G: Conv2d with stride=2 halves spatial size 16 -> 8 -> 4 -> 1. LeakyReLU (slope 0.2) instead of ReLU avoids dead-zero gradients when D confidently rejects fakes."
+    },
+    {
+      "line_range": [27, 29],
+      "title": "Noise as a 1x1 feature map",
+      "explanation": "z has shape [B, z_dim, 1, 1]. The generator's first ConvTranspose2d (kernel 4, stride 1, pad 0) explodes that point into a 4x4 feature map — this is where 'deep convolutional' begins."
+    },
+    {
+      "line_range": [31, 40],
+      "title": "One D-step",
+      "explanation": "We average spatially then apply BCE-with-logits. fake.detach() is critical so gradients don't reach G. In a real training loop you'd alternate this D-step with a G-step (see gan-original for the pattern)."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

@@ -1,0 +1,71 @@
+{
+  "slug": "tfm-aft",
+  "title": "Attention-Free Transformer (AFT)",
+  "description": "Replace QK^T softmax attention with an elementwise weighted average using learned position biases.",
+  "track": "transformers",
+  "tags": ["attention", "efficient", "aft"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/aft/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/aft/__init__.py",
+    "paper_title": "An Attention Free Transformer",
+    "paper_url": "https://arxiv.org/abs/2105.14103"
+  },
+  "estimated_minutes": 8,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "No query-key dot product; attention weights come from learned position biases w_{i,j}",
+    "Output Y_i = sigmoid(Q_i) * sum_j softmax_j(K_j + w_{i,j}) * V_j",
+    "Memory is O(T*d) instead of O(T^2) for the weight matrix construction",
+    "AFT-local limits w_{i,j} to a window around i; positions outside the window get shared bias 0"
+  ],
+  "learning_objectives": [
+    "Build the learned pair-wise bias matrix w",
+    "Compute AFT-full output with sigmoid gate and position-weighted value average",
+    "Contrast the computation flow with standard softmax attention"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass AFTFull(nn.Module):\n    def __init__(self, d_model, max_seq):\n        super().__init__()\n        self.W_q = nn.Linear(d_model, d_model)\n        self.W_k = nn.Linear(d_model, d_model)\n        self.W_v = nn.Linear(d_model, d_model)\n        # Learned pair bias - one scalar per (target i, source j)\n        self.w = nn.Parameter(torch.zeros(max_seq, max_seq))\n\n    def forward(self, x):\n        # x: [B, T, d]\n        B, T, d = x.shape\n        q = self.W_q(x)                 # [B, T, d]\n        k = self.W_k(x)                 # [B, T, d]\n        v = self.W_v(x)                 # [B, T, d]\n        w = self.w[:T, :T]              # [T, T]\n\n        # Numerically stable: softmax over j of (K_j + w_{i,j}) for every i.\n        # Broadcast: [1, T, T, d] = k[:, None, :, :] + w[None, :, :, None]\n        logits = k.unsqueeze(1) + w.unsqueeze(0).unsqueeze(-1)          # [B, T, T, d]\n        weights = F.softmax(logits, dim=2)                               # normalise over j\n        weighted_v = (weights * v.unsqueeze(1)).sum(dim=2)               # [B, T, d]\n\n        return torch.sigmoid(q) * weighted_v\n\nbatch, seq, d_model = 2, 8, 16\naft = AFTFull(d_model, max_seq=seq)\nx = torch.randn(batch, seq, d_model)\ny = aft(x)\n\nprint('input shape :', x.shape)\nprint('output shape:', y.shape)\nprint('pair-bias w shape:', aft.w.shape)\nprint('param count :', sum(p.numel() for p in aft.parameters()))\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Imports",
+      "explanation": "AFT only needs linear layers and a softmax; there is no dot-product attention anywhere."
+    },
+    {
+      "line_range": [5, 12],
+      "title": "Module parameters",
+      "explanation": "The learned T x T matrix w is the only structural addition over a plain MLP. It encodes a data-independent 'who should attend to whom' prior, trained jointly with the projections."
+    },
+    {
+      "line_range": [14, 20],
+      "title": "Three projections",
+      "explanation": "Just like standard attention we project to Q, K, V, but Q will be used as a gate rather than a similarity query."
+    },
+    {
+      "line_range": [22, 26],
+      "title": "Bias-shifted softmax over source positions",
+      "explanation": "For every target i we softmax over sources j of K_j + w_{i,j}. The feature axis is kept intact, which is why the softmax normaliser is T-long (dim=2) and weights has shape [B, T, T, d]."
+    },
+    {
+      "line_range": [27, 29],
+      "title": "Weighted value average",
+      "explanation": "Multiply the per-(i, j, d) weights by V_j and sum over sources j. Note: there is no quadratic 'scores' matrix of scalar attention weights - weights are already per-feature, which is AFT's signature."
+    },
+    {
+      "line_range": [30, 31],
+      "title": "Sigmoid gate",
+      "explanation": "The query becomes a per-feature sigmoid gate on the aggregated value. This is the only place Q enters the computation."
+    },
+    {
+      "line_range": [33, 39],
+      "title": "Run it",
+      "explanation": "Output shape matches the input. AFT replaces QK^T (a quadratic in T scalar matrix) with the learned w bias - you trade flexibility for a simpler compute graph."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

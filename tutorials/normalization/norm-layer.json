@@ -1,0 +1,65 @@
+{
+  "slug": "norm-layer",
+  "title": "Layer Normalization",
+  "description": "Normalize each token's feature vector independently — no batch dependence, making it the default for transformers.",
+  "track": "normalization",
+  "tags": ["normalization", "layer-norm", "transformer"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/normalization/layer_norm/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/normalization/layer_norm/__init__.py",
+    "paper_title": "Layer Normalization",
+    "paper_url": "https://arxiv.org/abs/1607.06450"
+  },
+  "estimated_minutes": 5,
+  "difficulty": "beginner",
+  "prerequisites": [],
+  "key_concepts": [
+    "Statistics reduce over the feature dimension only — each sample is independent",
+    "No batch-statistics and no running means: same behavior in train and eval",
+    "Critical for RNNs and transformers where batch dimension is small or variable"
+  ],
+  "learning_objectives": [
+    "Contrast layer-norm's reduction axes with batch-norm's",
+    "See that every row of the output has mean 0 and variance 1",
+    "Reproduce nn.LayerNorm by hand"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\ntorch.manual_seed(0)\n\n# Transformer-style input: [batch=2, seq=3, features=4]\nd = 4\nx = torch.randn(2, 3, d) * 3.0 + 1.0\n\nprint('input mean per row:\\n', x.mean(dim=-1))\nprint('input var  per row:\\n', x.var(dim=-1, unbiased=False))\n\n# LayerNorm reduces over the feature dim, one set of stats per (batch, seq) row\neps = 1e-5\nmu = x.mean(dim=-1, keepdim=True)\nvar = x.var(dim=-1, unbiased=False, keepdim=True)\nx_hat = (x - mu) / torch.sqrt(var + eps)\n\n# Per-feature affine\ngain = torch.ones(d)\nbias = torch.zeros(d)\ny = gain * x_hat + bias\n\nprint('output mean per row:\\n', y.mean(dim=-1))\nprint('output var  per row:\\n', y.var(dim=-1, unbiased=False))\n\n# Match nn.LayerNorm\nln = nn.LayerNorm(d, eps=eps, elementwise_affine=False)\nprint('matches nn.LayerNorm:', torch.allclose(y, ln(x), atol=1e-5))\n",
+  "annotations": [
+    {
+      "line_range": [1, 8],
+      "title": "Per-token feature vector",
+      "explanation": "In transformers we have one d-dimensional vector per (batch, position). Layer-norm treats each of those vectors as its own little dataset to normalize."
+    },
+    {
+      "line_range": [10, 11],
+      "title": "Raw stats vary wildly row-to-row",
+      "explanation": "Each row has its own random mean and variance because we shifted and scaled the input. That is the 'covariate shift' within a single sample that layer-norm targets."
+    },
+    {
+      "line_range": [13, 17],
+      "title": "Reduce over features, not batch",
+      "explanation": "dim=-1 means we compute one mean and one variance per row. Nothing couples samples together — this is the whole point: no batch dependency, safe for batch size 1 and RNNs."
+    },
+    {
+      "line_range": [19, 22],
+      "title": "Per-feature gain and bias",
+      "explanation": "Unlike batch-norm (one gamma per channel), layer-norm has one gain per feature. With gain=1 / bias=0 the affine is the identity, so the printed stats below stay 0 / 1."
+    },
+    {
+      "line_range": [24, 26],
+      "title": "Every row is now standard",
+      "explanation": "Each of the 6 rows (2 batch x 3 seq) has mean ~0 and variance ~1. This per-row guarantee is what stabilizes deep transformers regardless of batch size."
+    },
+    {
+      "line_range": [28, 30],
+      "title": "Cross-check",
+      "explanation": "elementwise_affine=False turns off nn.LayerNorm's learnable gain/bias so we're comparing pure whitening. Our manual version should match to 1e-5."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

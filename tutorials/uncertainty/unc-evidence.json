@@ -1,0 +1,77 @@
+{
+  "slug": "unc-evidence",
+  "title": "Evidential Deep Learning for Classification Uncertainty",
+  "description": "Predict Dirichlet parameters instead of softmax probabilities to get a principled uncertainty estimate.",
+  "track": "uncertainty",
+  "tags": ["uncertainty", "evidential", "dirichlet", "classification"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/uncertainty/evidence/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/uncertainty/evidence/__init__.py",
+    "paper_title": "Evidential Deep Learning to Quantify Classification Uncertainty",
+    "paper_url": "https://arxiv.org/abs/1806.01768"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "advanced",
+  "prerequisites": [],
+  "key_concepts": [
+    "The network outputs non-negative 'evidence' e_k per class (e.g., via ReLU or softplus)",
+    "alpha_k = e_k + 1 parameterizes a Dirichlet over the simplex of class probabilities",
+    "Expected probability E[p_k] = alpha_k / S, with strength S = sum_k alpha_k",
+    "Uncertainty u = K / S — high when total evidence is weak (small S)",
+    "Training uses Bayes-risk MSE on E[p] plus a term that penalizes evidence on wrong classes"
+  ],
+  "learning_objectives": [
+    "Map network logits to Dirichlet alphas via softplus + 1",
+    "Compute the per-example predicted probability and uncertainty",
+    "Implement the Bayes-risk MSE loss of the evidential paper"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nbatch, in_dim, K = 3, 5, 4  # K = number of classes\n\n# Tiny classifier: outputs one non-negative 'evidence' per class\nnet = nn.Sequential(nn.Linear(in_dim, 8), nn.ReLU(), nn.Linear(8, K))\n\nx = torch.randn(batch, in_dim)\ny = torch.tensor([0, 2, 1])           # integer labels\ny_onehot = F.one_hot(y, K).float()    # [batch, K]\n\n# Evidence must be >= 0 — softplus is a smooth choice\nlogits = net(x)\nevidence = F.softplus(logits)          # e_k >= 0\n\n# Dirichlet parameters: alpha_k = e_k + 1 (prior = uniform Dir(1,...,1))\nalpha = evidence + 1.0                  # [batch, K]\nS = alpha.sum(dim=1, keepdim=True)      # total strength\n\n# Expected class probability under the Dirichlet posterior\np_hat = alpha / S                       # [batch, K]\n\n# Uncertainty u = K / S (small when evidence is large)\nuncertainty = K / S.squeeze(-1)         # [batch]\n\n# Bayes-risk MSE loss: E_{p ~ Dir(alpha)} ||y - p||^2\n# = sum_k (y_k - alpha_k/S)^2 + alpha_k*(S - alpha_k) / (S^2 * (S + 1))\nerr = (y_onehot - p_hat) ** 2\nvar = alpha * (S - alpha) / (S * S * (S + 1.0))\nloss_mse = (err + var).sum(dim=1).mean()\n\n# KL-to-uniform regularizer on the 'wrong-class' alphas — shrinks misleading evidence\nalpha_tilde = y_onehot + (1 - y_onehot) * alpha   # replace true-class alpha with 1\nkl = (torch.lgamma(alpha_tilde.sum(dim=1)) - torch.lgamma(torch.tensor(float(K)))\n      - torch.lgamma(alpha_tilde).sum(dim=1)\n      + ((alpha_tilde - 1) * (torch.digamma(alpha_tilde)\n                              - torch.digamma(alpha_tilde.sum(dim=1, keepdim=True)))).sum(dim=1))\n\nloss = loss_mse + 0.1 * kl.mean()\n",
+  "annotations": [
+    {
+      "line_range": [1, 5],
+      "title": "Setup",
+      "explanation": "Standard classification shapes — three examples, four classes. What changes vs. softmax-cross-entropy is the *interpretation* of the network output."
+    },
+    {
+      "line_range": [7, 12],
+      "title": "Tiny classifier + labels",
+      "explanation": "The architecture is ordinary; only the final activation differs. We'll treat each logit as evidence for its class."
+    },
+    {
+      "line_range": [14, 16],
+      "title": "Evidence >= 0",
+      "explanation": "Evidence is defined as a non-negative amount of support for class k. Softplus is the smooth non-negative transform used in the paper; ReLU or exp also work."
+    },
+    {
+      "line_range": [18, 20],
+      "title": "Dirichlet parameters",
+      "explanation": "Adding 1 treats the uniform Dirichlet(1,..,1) as the prior: with zero evidence you fall back to 'all classes equally likely'. S is the total concentration, a measure of confidence."
+    },
+    {
+      "line_range": [22, 26],
+      "title": "Predicted prob + uncertainty",
+      "explanation": "p_hat is the Bayes-optimal point estimate (posterior mean). u = K/S is a well-known Dirichlet summary: when S is close to K (almost no evidence), u ~ 1; when S is huge, u ~ 0. This is the epistemic uncertainty."
+    },
+    {
+      "line_range": [28, 32],
+      "title": "Bayes-risk MSE loss",
+      "explanation": "Rather than cross-entropy, the paper minimizes the expected squared error under the Dirichlet. It decomposes into a bias term (err) and a variance term (var) — the variance shrinks as S grows, so the model is penalized for being uncertain on training data."
+    },
+    {
+      "line_range": [34, 39],
+      "title": "KL regularizer",
+      "explanation": "We replace the true-class alpha with 1 (the prior) in alpha_tilde, then measure KL to Dir(1,..,1). This only penalizes evidence on *wrong* classes, preventing the trivial solution of producing huge evidence everywhere."
+    },
+    {
+      "line_range": [41, 41],
+      "title": "Combined objective",
+      "explanation": "A small weight (0.1 here; typically annealed up during training) balances fitting labels against 'don't hallucinate evidence'. At test time you get both p_hat and the explicit uncertainty u in one forward pass."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

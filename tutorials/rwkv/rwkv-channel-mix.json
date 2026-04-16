@@ -1,0 +1,71 @@
+{
+  "slug": "rwkv-channel-mix",
+  "title": "RWKV Channel-Mixing Block",
+  "description": "RWKV's FFN replacement: mix each token with its predecessor, gate with a receptance, and apply a squared-ReLU to replace the MLP.",
+  "track": "rwkv",
+  "tags": ["rwkv", "rnn", "transformer-alternative", "gating"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/rwkv/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/rwkv/__init__.py",
+    "paper_title": "RWKV: Reinventing RNNs for the Transformer Era",
+    "paper_url": "https://arxiv.org/abs/2305.13048"
+  },
+  "estimated_minutes": 8,
+  "difficulty": "intermediate",
+  "prerequisites": [],
+  "key_concepts": [
+    "time_mix_* parameters interpolate x_t and x_{t-1} per channel, giving a token-pair receptive field for free",
+    "squared-ReLU on the key, with no MLP non-linearity on v, replaces the transformer FFN",
+    "A sigmoid receptance gate modulates the output like an LSTM output gate",
+    "time_shift = ZeroPad2d((0,0,1,-1)) produces x_{t-1} by shifting the sequence by one"
+  ],
+  "learning_objectives": [
+    "Implement x_{t-1} via a one-step pad-and-shift",
+    "Build r and k as learned convex combinations of current and previous tokens",
+    "Apply squared-ReLU on k and gate with sigmoid(r)"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\nbatch, seq_len, n_embd = 1, 4, 8\nintermediate = 4 * n_embd\n\n# Projections (no bias, as in the RWKV reference).\nkey_proj        = nn.Linear(n_embd,       intermediate, bias=False)\nvalue_proj      = nn.Linear(intermediate, n_embd,       bias=False)\nreceptance_proj = nn.Linear(n_embd,       n_embd,       bias=False)\n\n# Per-channel interpolation coefficients, learned in a real model.\ntime_mix_key        = torch.rand(1, 1, n_embd)\ntime_mix_receptance = torch.rand(1, 1, n_embd)\n\n# time_shift: prepend one zero row on the time axis, drop the last -> x_{t-1}.\ntime_shift = nn.ZeroPad2d((0, 0, 1, -1))\n\nx = torch.randn(batch, seq_len, n_embd)\nprev_x = time_shift(x)                    # x_{t-1}, with x_{-1} = 0\n\n# Convex combination per channel: fresh info + stale info.\nr_in = x * time_mix_receptance + prev_x * (1 - time_mix_receptance)\nk_in = x * time_mix_key        + prev_x * (1 - time_mix_key)\n\nreceptance = receptance_proj(r_in)        # [B, T, n_embd]\nkey = key_proj(k_in)                      # [B, T, intermediate]\n\n# Squared-ReLU: replaces the MLP's two-layer GELU/ReLU stack.\nvalue = value_proj(torch.square(torch.relu(key)))\n\n# Sigmoid-gate the value by the receptance: output = sigma(r) * v.\nout = torch.sigmoid(receptance) * value\nprint(out.shape)\n",
+  "annotations": [
+    {
+      "line_range": [1, 8],
+      "title": "Setup",
+      "explanation": "RWKV's channel-mix is the FFN of the model; intermediate = 4 * n_embd matches the transformer FFN inner width. Everything runs in one forward pass so the whole block is O(T * d) with no attention matrix."
+    },
+    {
+      "line_range": [10, 13],
+      "title": "Three projections",
+      "explanation": "key lifts to the wide FFN inner dim, value projects back down, and receptance stays at n_embd because it gates the output. No biases — RWKV uses LayerNorms for centering."
+    },
+    {
+      "line_range": [15, 17],
+      "title": "time_mix parameters",
+      "explanation": "These per-channel coefficients in [0,1] decide how much of the current token vs previous token enters each projection. Conceptually this is a learned 2-tap 1D conv without extra parameters per position."
+    },
+    {
+      "line_range": [19, 22],
+      "title": "Time-shift = x_{t-1}",
+      "explanation": "ZeroPad2d((0,0,1,-1)) pads one zero row at the top of the time dim and drops the last, which is exactly a shift-by-one. The first token sees all-zeros as its predecessor."
+    },
+    {
+      "line_range": [24, 26],
+      "title": "Token-pair mixing",
+      "explanation": "r_in and k_in are per-channel convex blends of x_t and x_{t-1}. This gives every layer implicit access to a length-2 context window before projections — the RWKV alternative to self-attention's all-to-all mixing."
+    },
+    {
+      "line_range": [28, 31],
+      "title": "Squared-ReLU non-linearity",
+      "explanation": "v = W_v * relu(k)^2 replaces the usual FFN's two-layer nonlinear block. Squaring gives a smoother, larger-gradient non-linearity than plain ReLU and is the main functional non-linearity in channel-mix."
+    },
+    {
+      "line_range": [33, 35],
+      "title": "Receptance gate",
+      "explanation": "sigmoid(r) ⊙ v is exactly an LSTM output gate: it decides, per channel, how much of the FFN output to expose downstream. The name 'receptance' is the R in RWKV."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

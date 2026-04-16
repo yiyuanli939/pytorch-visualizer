@@ -1,0 +1,66 @@
+{
+  "slug": "lora-gpt2",
+  "title": "LoRA Applied to a GPT-style Attention Block",
+  "description": "Wrap the Q and V projections of a tiny self-attention block with LoRA adapters, leaving the rest of the transformer frozen.",
+  "track": "lora",
+  "tags": ["lora", "fine-tuning", "gpt", "attention"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/lora/gpt2.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/lora/gpt2.py",
+    "paper_title": "LoRA: Low-Rank Adaptation of Large Language Models",
+    "paper_url": "https://arxiv.org/abs/2106.09685"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "intermediate",
+  "prerequisites": ["lora-basics", "tfm-mha"],
+  "key_concepts": [
+    "The original LoRA paper recommends adapting only Q and V projections, not K or FFN",
+    "A batched QKV projection can be LoRA-adapted by splitting the low-rank delta per-head-per-role",
+    "The attention block remains structurally identical; only two extra tensors are trainable per layer",
+    "Parameter savings compound across many transformer layers"
+  ],
+  "learning_objectives": [
+    "Drop a LoRALinear in place of the Q and V linears inside a tiny attention block",
+    "Run a forward + backward pass and confirm gradients flow only through the adapters",
+    "Count trainable vs frozen parameters to see the compression"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nimport math\n\nclass LoRALinear(nn.Module):\n    def __init__(self, in_f, out_f, r=2, alpha=4):\n        super().__init__()\n        self.base = nn.Linear(in_f, out_f)\n        for p in self.base.parameters():\n            p.requires_grad = False\n        self.lora_A = nn.Parameter(torch.empty(r, in_f))\n        self.lora_B = nn.Parameter(torch.zeros(out_f, r))\n        nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))\n        self.scaling = alpha / r\n\n    def forward(self, x):\n        return self.base(x) + self.scaling * (x @ self.lora_A.t()) @ self.lora_B.t()\n\nclass LoRAAttention(nn.Module):\n    def __init__(self, d_model=16, n_heads=2, r=2):\n        super().__init__()\n        self.n_heads = n_heads\n        self.d_head = d_model // n_heads\n        # Only Q and V get LoRA; K stays fully frozen per the paper.\n        self.q = LoRALinear(d_model, d_model, r=r)\n        self.k = nn.Linear(d_model, d_model)\n        self.v = LoRALinear(d_model, d_model, r=r)\n        self.out = nn.Linear(d_model, d_model)\n        for p in list(self.k.parameters()) + list(self.out.parameters()):\n            p.requires_grad = False\n\n    def forward(self, x):\n        B, T, D = x.shape\n        def split(t): return t.view(B, T, self.n_heads, self.d_head).transpose(1, 2)\n        q, k, v = split(self.q(x)), split(self.k(x)), split(self.v(x))\n        att = (q @ k.transpose(-2, -1)) / math.sqrt(self.d_head)\n        y = (F.softmax(att, dim=-1) @ v).transpose(1, 2).reshape(B, T, D)\n        return self.out(y)\n\ntorch.manual_seed(0)\nblock = LoRAAttention(d_model=16, n_heads=2, r=2)\nx = torch.randn(1, 4, 16)\nloss = block(x).pow(2).mean()\nloss.backward()\n\ntrain = [n for n, p in block.named_parameters() if p.requires_grad]\nfrozen = [n for n, p in block.named_parameters() if not p.requires_grad]\nprint('trainable:', train)\nprint(f'n_train={sum(p.numel() for p in block.parameters() if p.requires_grad)}')\nprint(f'n_frozen={sum(p.numel() for p in block.parameters() if not p.requires_grad)}')\nprint('q.base.weight.grad is None:', block.q.base.weight.grad is None)\nprint('q.lora_B.grad norm:', block.q.lora_B.grad.norm().item())\n",
+  "annotations": [
+    {
+      "line_range": [1, 4],
+      "title": "Imports",
+      "explanation": "Standard torch plus functional for softmax. Everything else is built by hand so the attention block is transparent."
+    },
+    {
+      "line_range": [6, 18],
+      "title": "LoRALinear (recap)",
+      "explanation": "Same adapter as the lora-basics tutorial: frozen base Linear plus a rank-r delta with zero-initialized B. Included inline so this file is self-contained."
+    },
+    {
+      "line_range": [20, 31],
+      "title": "Attention with Q/V adapted",
+      "explanation": "The LoRA paper's ablation showed adapting Q and V gives the best quality-per-parameter tradeoff, so K and the output projection stay entirely frozen here. Each transformer layer adds only 2 * r * (d_model + d_model) trainable params."
+    },
+    {
+      "line_range": [33, 39],
+      "title": "Standard self-attention forward",
+      "explanation": "Nothing special: reshape to (B, heads, T, d_head), scaled dot product, softmax, combine. The only thing that changed versus a vanilla block is where Q and V come from."
+    },
+    {
+      "line_range": [41, 45],
+      "title": "Forward + backward on random input",
+      "explanation": "We compute a dummy MSE-style loss so gradients flow. In real use you'd have a language-modeling loss against token labels, but the parameter-update pattern is the same."
+    },
+    {
+      "line_range": [47, 53],
+      "title": "Who learns, who doesn't",
+      "explanation": "Printing grouped params shows only q.lora_A, q.lora_B, v.lora_A, v.lora_B are trainable. Everything else — k, out, and the base weights inside q and v — has requires_grad=False and grad stays None after backward. This is what makes multi-adapter LoRA cheap at scale."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

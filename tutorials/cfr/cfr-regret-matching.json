@@ -1,0 +1,66 @@
+{
+  "slug": "cfr-regret-matching",
+  "title": "Counterfactual Regret Minimization (Regret Matching)",
+  "description": "The core CFR update on a one-shot matrix game: accumulate regrets, convert to a policy via regret matching, average policies over iterations.",
+  "track": "cfr",
+  "tags": ["game-theory", "cfr", "regret-matching", "nash-equilibrium"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/cfr/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/cfr/__init__.py",
+    "paper_title": "Regret Minimization in Games with Incomplete Information",
+    "paper_url": "https://proceedings.neurips.cc/paper/2007/hash/08d98638c6fcd194a4b1e6992063e944-Abstract.html"
+  },
+  "estimated_minutes": 10,
+  "difficulty": "intermediate",
+  "prerequisites": [],
+  "key_concepts": [
+    "Regret r_t(a) = utility(a) - utility(policy_t): how much we'd have gained by deviating to action a",
+    "Cumulative regret R_T(a) = sum_t r_t(a) drives the strategy: policy \u221d max(0, R_T(a))",
+    "Regret matching guarantees average-regret \u2192 0; in zero-sum games this means the AVERAGE policy converges to a Nash equilibrium",
+    "The average (over iterations) is the equilibrium, not the current policy \u2014 a common pitfall"
+  ],
+  "learning_objectives": [
+    "Implement the regret-matching policy from a cumulative-regret vector",
+    "Run CFR iterations on Rock\u2013Paper\u2013Scissors and watch the average policy converge to (1/3, 1/3, 1/3)",
+    "Distinguish current-iterate strategy from the time-averaged strategy"
+  ],
+  "code": "import torch\n\ntorch.manual_seed(0)\n\n# Rock-Paper-Scissors payoff matrix for the row player.\n# rows = row's action, cols = col's action. +1 win, -1 lose, 0 tie.\nA = torch.tensor([[ 0., -1.,  1.],   # rock vs r,p,s\n                  [ 1.,  0., -1.],   # paper\n                  [-1.,  1.,  0.]])  # scissors\nn_actions = 3\n\ndef regret_matching(cum_regret):\n    # Clip negative regrets to 0, then normalize. If all are zero, play uniformly.\n    pos = cum_regret.clamp(min=0.0)\n    s = pos.sum()\n    if s > 0:\n        return pos / s\n    return torch.full((n_actions,), 1.0 / n_actions)\n\ndef cfr_step(cum_regret, opp_policy):\n    # Current policy for row player\n    policy = regret_matching(cum_regret)\n    # Utility of every row action against the opponent's current mixed strategy.\n    action_utils = A @ opp_policy                # shape [n_actions]\n    # Expected utility under OUR current policy.\n    ev = (policy * action_utils).sum()\n    # Instantaneous regret for each action.\n    regret = action_utils - ev\n    return policy, regret\n\n# Run self-play CFR. Both players update independently against the OTHER's current policy.\ncum_regret_r = torch.zeros(n_actions)\ncum_regret_c = torch.zeros(n_actions)\navg_policy_r = torch.zeros(n_actions)\nT = 3\nfor t in range(1, T + 1):\n    pol_r = regret_matching(cum_regret_r)\n    pol_c = regret_matching(cum_regret_c)\n    # Row player's regrets against col's current strategy\n    _, reg_r = cfr_step(cum_regret_r, pol_c)\n    # Col player's payoff matrix is -A^T; same logic.\n    _, reg_c = cfr_step(cum_regret_c, pol_r)   # reuses A since it's symmetric zero-sum here (RPS)\n    cum_regret_r += reg_r\n    cum_regret_c -= reg_c   # col minimizes row's utility\n    avg_policy_r += pol_r\n\navg_policy_r /= T\nprint('cum regret (row):', cum_regret_r.tolist())\nprint('current policy  :', regret_matching(cum_regret_r).tolist())\nprint('AVERAGE policy  :', avg_policy_r.tolist())   # this is the Nash approx\n",
+  "annotations": [
+    {
+      "line_range": [1, 10],
+      "title": "Rock\u2013Paper\u2013Scissors payoff",
+      "explanation": "A[i,j] is the row player's utility when row plays i and col plays j. RPS is the classic zero-sum game whose only Nash equilibrium is uniform (1/3, 1/3, 1/3). CFR will discover this."
+    },
+    {
+      "line_range": [12, 19],
+      "title": "Regret matching",
+      "explanation": "Given cumulative regret R(a) for each action, the next policy is proportional to the positive part of R. Negative regrets mean 'we already preferred that action enough' \u2014 they get zero probability. When no regret is positive yet, default to uniform."
+    },
+    {
+      "line_range": [21, 30],
+      "title": "One CFR iteration for a single player",
+      "explanation": "action_utils[a] is what we'd have earned had we always played a (counterfactually). ev is the actual expected utility under the current mixed policy. regret[a] = action_utils[a] - ev is the gain we missed by not deviating to a."
+    },
+    {
+      "line_range": [32, 36],
+      "title": "Two-player self-play",
+      "explanation": "Both players keep their own cumulative regret vectors. Each iteration they read the other's current strategy, compute their own regret, and update. This is vanilla (unsampled) CFR on a matrix game."
+    },
+    {
+      "line_range": [37, 45],
+      "title": "The iteration",
+      "explanation": "We accumulate regrets AND accumulate the policy itself. The tricky point: the current policy oscillates (RPS regret matching has a cycle), but the time-average stabilises at the equilibrium. cum_regret_c is SUBTRACTED because the column player maximizes -A (zero-sum)."
+    },
+    {
+      "line_range": [46, 49],
+      "title": "The average policy is the Nash approx",
+      "explanation": "After T iterations, avg_policy_r / T is the CFR estimate of the equilibrium. For RPS with more iterations it converges to (1/3, 1/3, 1/3). The final-iterate policy does NOT \u2014 always report the average."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

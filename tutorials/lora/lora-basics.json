@@ -1,0 +1,81 @@
+{
+  "slug": "lora-basics",
+  "title": "LoRA: Low-Rank Adaptation of Linear Layers",
+  "description": "Freeze a Linear layer and train only a low-rank BA adapter, so fine-tuning touches far fewer parameters than full backprop.",
+  "track": "lora",
+  "tags": ["lora", "fine-tuning", "peft", "low-rank"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/lora/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/lora/__init__.py",
+    "paper_title": "LoRA: Low-Rank Adaptation of Large Language Models",
+    "paper_url": "https://arxiv.org/abs/2106.09685"
+  },
+  "estimated_minutes": 8,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Decompose the weight update as delta_W = B @ A with rank r << min(in, out)",
+    "Freeze the pretrained weight W0; only A and B get gradients",
+    "Initialize B to zero so the adapter starts as identity (delta_W = 0 at step 0)",
+    "Scale the low-rank term by alpha/r so tuning is invariant to the rank choice"
+  ],
+  "learning_objectives": [
+    "Wrap nn.Linear with a frozen base weight plus trainable A, B matrices",
+    "Verify that only the LoRA parameters receive gradients after .backward()",
+    "See how alpha/r scaling decouples the update magnitude from the chosen rank"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport math\n\nclass LoRALinear(nn.Module):\n    def __init__(self, in_f, out_f, r=2, alpha=4):\n        super().__init__()\n        # Frozen pretrained linear (W0 and b0 do not update).\n        self.base = nn.Linear(in_f, out_f)\n        for p in self.base.parameters():\n            p.requires_grad = False\n        # Low-rank adapter: delta_W = B @ A, rank r.\n        self.lora_A = nn.Parameter(torch.empty(r, in_f))\n        self.lora_B = nn.Parameter(torch.zeros(out_f, r))\n        nn.init.kaiming_uniform_(self.lora_A, a=math.sqrt(5))\n        self.scaling = alpha / r\n\n    def forward(self, x):\n        # x @ W0^T + b0  +  scaling * x @ A^T @ B^T\n        base_out = self.base(x)\n        lora_out = (x @ self.lora_A.t()) @ self.lora_B.t()\n        return base_out + self.scaling * lora_out\n\ntorch.manual_seed(0)\nlayer = LoRALinear(in_f=8, out_f=8, r=2, alpha=4)\nx = torch.randn(3, 8)\n\n# At step 0, B = 0 so the adapter contributes nothing.\nassert torch.allclose(layer(x), layer.base(x))\n\n# One training step on a dummy target.\ntarget = torch.randn(3, 8)\nloss = ((layer(x) - target) ** 2).mean()\nloss.backward()\n\n# Only A, B receive gradients. The frozen base has grad=None.\nprint('base.weight.grad is None :', layer.base.weight.grad is None)\nprint('lora_A.grad norm         :', layer.lora_A.grad.norm().item())\nprint('lora_B.grad norm         :', layer.lora_B.grad.norm().item())\n\n# Parameter count: LoRA adds r*(in+out) vs in*out for full fine-tune.\ntrainable = sum(p.numel() for p in layer.parameters() if p.requires_grad)\nfrozen    = sum(p.numel() for p in layer.parameters() if not p.requires_grad)\nprint(f'trainable={trainable}  frozen={frozen}')\n",
+  "annotations": [
+    {
+      "line_range": [1, 3],
+      "title": "Setup",
+      "explanation": "Only torch and math. LoRA is pure linear algebra, no special ops needed."
+    },
+    {
+      "line_range": [5, 14],
+      "title": "Freeze the base, add a rank-r adapter",
+      "explanation": "self.base holds the pretrained W0 and b0 and has requires_grad disabled. lora_A is (r, in_f) and lora_B is (out_f, r), so B @ A has the shape of a full (out_f, in_f) weight but only r*(in_f+out_f) parameters."
+    },
+    {
+      "line_range": [15, 16],
+      "title": "Init trick: B = 0, A = Kaiming",
+      "explanation": "Because B starts at zero, delta_W = B @ A is exactly zero at step 0 — the model behaves identically to the frozen base. Kaiming on A gives the gradient something nontrivial to flow into on the first backward pass."
+    },
+    {
+      "line_range": [17, 17],
+      "title": "alpha/r scaling",
+      "explanation": "The adapter output is multiplied by alpha/r. When you increase r you also increase the expressive capacity of B@A, so dividing by r keeps the effective learning rate roughly independent of rank. In practice you tune alpha once and sweep r freely."
+    },
+    {
+      "line_range": [19, 23],
+      "title": "Forward pass: base + low-rank delta",
+      "explanation": "We could materialize delta_W = B @ A explicitly, but doing (x @ A^T) @ B^T is cheaper: two small matmuls of shape (batch, r) instead of one big (in_f, out_f) matrix."
+    },
+    {
+      "line_range": [29, 30],
+      "title": "Sanity: step 0 equals base",
+      "explanation": "The assert confirms the zero-init of B makes the adapter a no-op at initialization. This is the property that lets you attach LoRA to any pretrained model without changing its predictions."
+    },
+    {
+      "line_range": [32, 35],
+      "title": "One gradient step",
+      "explanation": "Loss is MSE against a random target — we just want gradients to flow. Nothing about LoRA requires a specific task loss."
+    },
+    {
+      "line_range": [37, 40],
+      "title": "Only the adapter has grads",
+      "explanation": "The frozen base.weight.grad is None because requires_grad=False short-circuits autograd there. Note that lora_A.grad is zero at step 0: since B starts at zero, dLoss/dA = dLoss/dout * scaling * B = 0 on the first step. Only B gets gradient initially; once B moves off zero at step 1, A starts learning too. The key takeaway: only the 32 adapter params receive gradients, never the 72 frozen ones."
+    },
+    {
+      "line_range": [42, 45],
+      "title": "Parameter count",
+      "explanation": "For in=out=8, r=2: trainable = 2*(8+8) = 32, frozen = 8*8+8 = 72. The ratio gets dramatic at LLM scale — a 7B model needs only a few million LoRA params per adapter."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

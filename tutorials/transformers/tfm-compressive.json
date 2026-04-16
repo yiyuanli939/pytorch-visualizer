@@ -1,0 +1,71 @@
+{
+  "slug": "tfm-compressive",
+  "title": "Compressive Transformer",
+  "description": "Extend Transformer-XL by compressing older memories with a 1D convolution instead of discarding them.",
+  "track": "transformers",
+  "tags": ["long-context", "memory", "transformer-xl"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/compressive/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/compressive/__init__.py",
+    "paper_title": "Compressive Transformers for Long-Range Sequence Modelling",
+    "paper_url": "https://arxiv.org/abs/1911.05507"
+  },
+  "estimated_minutes": 9,
+  "difficulty": "advanced",
+  "prerequisites": ["tfm-mha", "tfm-xl"],
+  "key_concepts": [
+    "Two memories: short-term (mem) and long-term (compressed_mem)",
+    "Conv1d with stride=c compresses c old tokens into 1 compressed token",
+    "Attention queries concatenate [compressed_mem, mem, current] as keys/values",
+    "Compression loss reconstructs attention outputs to prevent information loss"
+  ],
+  "learning_objectives": [
+    "Build a Conv1d-based compression function",
+    "Concatenate compressed + regular memory as extended context",
+    "Compute attention with extended keys/values"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\nimport math\n\nd_model, heads, d_head = 16, 2, 8\ncompression = 2   # how many old tokens collapse into one compressed token\n\n# Short-term memory length and compressed-memory length\nmem_len, cmem_len = 4, 2\ncur_len = 4\n\n# Compression layer: strided 1D conv over the time dimension\ncompress = nn.Conv1d(d_model, d_model, kernel_size=compression, stride=compression)\n\n# Q/K/V projections\nW_q = nn.Linear(d_model, d_model, bias=False)\nW_k = nn.Linear(d_model, d_model, bias=False)\nW_v = nn.Linear(d_model, d_model, bias=False)\n\n# --- Set up: current batch, stale memory, very-stale memory ---\nbatch = 1\ncur = torch.randn(batch, cur_len, d_model)\nmem = torch.randn(batch, mem_len, d_model)\nold = torch.randn(batch, mem_len, d_model)    # will become compressed_mem\n\n# Compress old tokens: [B, T, D] -> [B, D, T] -> conv -> [B, D, T/c] -> [B, T/c, D]\ncmem = compress(old.transpose(1, 2)).transpose(1, 2)\nassert cmem.shape == (batch, cmem_len, d_model)\n\n# Extended key/value stream: compressed_mem + mem + current\nkv_input = torch.cat([cmem, mem, cur], dim=1)   # [B, cmem_len + mem_len + cur_len, D]\n\n# Project\ndef split(t, L):\n    return t.view(batch, L, heads, d_head).transpose(1, 2)\n\nq = split(W_q(cur), cur_len)                      # queries only over current\nk = split(W_k(kv_input), kv_input.size(1))\nv = split(W_v(kv_input), kv_input.size(1))\n\nscores = q @ k.transpose(-2, -1) / math.sqrt(d_head)  # [B, H, cur_len, total]\nattn = F.softmax(scores, dim=-1)\nout = (attn @ v).transpose(1, 2).reshape(batch, cur_len, d_model)\n\nprint('compressed memory shape:', cmem.shape)\nprint('extended kv length    :', kv_input.size(1))\nprint('attn cur->cmem fraction:', attn[..., :cmem_len].sum(-1).mean().item())\nprint('attn cur->mem  fraction:', attn[..., cmem_len:cmem_len+mem_len].sum(-1).mean().item())\nprint('attn cur->cur  fraction:', attn[..., cmem_len+mem_len:].sum(-1).mean().item())\nprint('output shape          :', out.shape)\n",
+  "annotations": [
+    {
+      "line_range": [1, 7],
+      "title": "Two memory tiers",
+      "explanation": "compression=2 means every two stale tokens collapse into a single compressed token. cmem_len is the number of compressed tokens retained; mem_len is the number of uncompressed recent tokens."
+    },
+    {
+      "line_range": [9, 14],
+      "title": "Compression as a strided Conv1d",
+      "explanation": "A 1D convolution with stride=kernel=compression produces non-overlapping compressed tokens. This is the simplest choice the paper studies; others include mean pooling and attentive compression."
+    },
+    {
+      "line_range": [16, 19],
+      "title": "Standard Q/K/V projections",
+      "explanation": "Nothing special about the projections themselves - all the novelty is in what we feed as keys and values."
+    },
+    {
+      "line_range": [21, 29],
+      "title": "Compress stale tokens",
+      "explanation": "Conv1d expects [B, channels, time] so we transpose the sequence axis in and back out. Four stale tokens become two compressed-memory tokens; information is lossy-summarised, not discarded."
+    },
+    {
+      "line_range": [31, 33],
+      "title": "Build the extended key/value stream",
+      "explanation": "Keys and values span compressed_mem + mem + current - three tiers of granularity from heavily summarised past to fresh tokens. Queries remain only over the current window."
+    },
+    {
+      "line_range": [35, 44],
+      "title": "Attention with extended context",
+      "explanation": "Standard scaled dot-product attention, but over a longer effective receptive field than the current window alone. Softmax decides how much current tokens read from each tier."
+    },
+    {
+      "line_range": [46, 51],
+      "title": "Inspect where attention flows",
+      "explanation": "Summing probabilities in the three slices shows how much mass the model puts on compressed vs short-term vs current tokens. In a trained model these fractions would reflect the task's true long-range dependence."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

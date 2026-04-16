@@ -1,0 +1,66 @@
+{
+  "slug": "unet-original",
+  "title": "U-Net — Encoder/Decoder with Skip Connections",
+  "description": "A symmetric convolutional encoder-decoder where each decoder stage concatenates features from the matching encoder stage.",
+  "track": "unet",
+  "tags": ["unet", "segmentation", "encoder-decoder", "skip-connections"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/unet/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/unet/__init__.py",
+    "paper_title": "U-Net: Convolutional Networks for Biomedical Image Segmentation",
+    "paper_url": "https://arxiv.org/abs/1505.04597"
+  },
+  "estimated_minutes": 9,
+  "difficulty": "intermediate",
+  "prerequisites": [],
+  "key_concepts": [
+    "Contracting path: Conv-Conv-Pool repeats, doubling channels and halving spatial",
+    "Bottleneck at the bottom",
+    "Expanding path: upsample, concatenate skip connection, Conv-Conv",
+    "Skip connections let the decoder recover fine-grained spatial detail"
+  ],
+  "learning_objectives": [
+    "Build the double-conv block",
+    "Implement the down and up paths with explicit skip tensors",
+    "Verify output spatial dims match input"
+  ],
+  "code": "import torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\ntorch.manual_seed(0)\n\n# ----- The ubiquitous 'double conv' block -----\ndef double_conv(in_c, out_c):\n    return nn.Sequential(\n        nn.Conv2d(in_c, out_c, 3, padding=1), nn.ReLU(inplace=True),\n        nn.Conv2d(out_c, out_c, 3, padding=1), nn.ReLU(inplace=True),\n    )\n\nclass TinyUNet(nn.Module):\n    def __init__(self, in_ch=1, out_ch=1, base=4):\n        super().__init__()\n        # Contracting path\n        self.d1 = double_conv(in_ch, base)         # 16x16\n        self.d2 = double_conv(base, base * 2)      # 8x8 after pool\n        # Bottleneck\n        self.bot = double_conv(base * 2, base * 4) # 4x4 after pool\n        # Expanding path (transposed conv to upsample)\n        self.up2 = nn.ConvTranspose2d(base * 4, base * 2, 2, stride=2)\n        self.u2 = double_conv(base * 4, base * 2)  # note: base*4 because of skip concat\n        self.up1 = nn.ConvTranspose2d(base * 2, base, 2, stride=2)\n        self.u1 = double_conv(base * 2, base)\n        # 1x1 conv maps to output channels (segmentation classes)\n        self.out = nn.Conv2d(base, out_ch, 1)\n\n    def forward(self, x):\n        # Down\n        s1 = self.d1(x)                     # [B, base, 16, 16]   <- skip 1\n        s2 = self.d2(F.max_pool2d(s1, 2))   # [B, 2*base, 8, 8]   <- skip 2\n        b  = self.bot(F.max_pool2d(s2, 2))  # [B, 4*base, 4, 4]\n        # Up + concat skips\n        u2 = self.up2(b)                    # [B, 2*base, 8, 8]\n        u2 = self.u2(torch.cat([u2, s2], dim=1))\n        u1 = self.up1(u2)                   # [B, base, 16, 16]\n        u1 = self.u1(torch.cat([u1, s1], dim=1))\n        return self.out(u1)                  # [B, out_ch, 16, 16]\n\nmodel = TinyUNet()\nx = torch.randn(2, 1, 16, 16)\ny = model(x)\nprint('input :', tuple(x.shape))\nprint('output:', tuple(y.shape))\n# Sanity-check: spatial dims match (this is what makes U-Net a per-pixel predictor)\nassert x.shape[-2:] == y.shape[-2:]\n",
+  "annotations": [
+    {
+      "line_range": [1, 12],
+      "title": "Double conv = the U-Net atom",
+      "explanation": "Every stage of U-Net (both down and up) is a [Conv 3x3 -> ReLU -> Conv 3x3 -> ReLU] block. padding=1 preserves spatial dims (the original paper used unpadded convs, causing size shrinkage; modern implementations pad)."
+    },
+    {
+      "line_range": [14, 28],
+      "title": "Symmetric architecture",
+      "explanation": "Three down stages (d1, d2, bottleneck) and two up stages. Channel count doubles each time spatial halves — a fixed trade so total FLOPs per stage stay similar. Note up2 is ConvTranspose2d with stride=2; it upsamples AND halves channels in one learned operation."
+    },
+    {
+      "line_range": [22, 24],
+      "title": "Why u2's in_channels is base*4",
+      "explanation": "After up2 we get [B, 2*base, 8, 8]. We concatenate skip s2 which has 2*base channels too, producing 4*base channels. That's why the next double_conv takes base*4 as input — a detail that trips up many first-time implementers."
+    },
+    {
+      "line_range": [30, 40],
+      "title": "The skip connections",
+      "explanation": "s1 and s2 are saved on the way down and re-injected on the way up via torch.cat on the channel dim. These skips give the decoder direct access to high-resolution features the bottleneck would otherwise have blurred away. They are THE defining feature of U-Net."
+    },
+    {
+      "line_range": [35, 39],
+      "title": "Upsample then concat then convolve",
+      "explanation": "Order matters: upsample FIRST (so spatial dims match the skip), THEN concatenate, THEN apply a conv to fuse. The double_conv does not just copy features — it learns how to blend the coarse-but-semantic bottleneck output with the fine-but-shallow skip."
+    },
+    {
+      "line_range": [42, 48],
+      "title": "Output = input spatial size",
+      "explanation": "The 1x1 conv at the end maps to out_ch (e.g. number of segmentation classes). Because padding=1 is used throughout, y has the exact same H,W as x — making U-Net suitable for dense per-pixel tasks (segmentation, diffusion denoising, depth estimation)."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

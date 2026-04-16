@@ -1,0 +1,66 @@
+{
+  "slug": "tfm-alibi",
+  "title": "Attention with Linear Biases (ALiBi)",
+  "description": "Add a per-head linear bias to attention scores proportional to distance - no explicit positional embeddings.",
+  "track": "transformers",
+  "tags": ["attention", "positional-encoding", "alibi"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/alibi/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/alibi/__init__.py",
+    "paper_title": "Train Short, Test Long: Attention with Linear Biases Enables Input Length Extrapolation",
+    "paper_url": "https://arxiv.org/abs/2108.12409"
+  },
+  "estimated_minutes": 7,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-mha"],
+  "key_concepts": [
+    "Bias added to pre-softmax scores: score += -m_h * |i - j|",
+    "Slopes m_h form a geometric series across heads (e.g. 1/2, 1/4, 1/8, ...)",
+    "Different heads have different 'effective window sizes'",
+    "Length extrapolation: works beyond training sequence length without retraining"
+  ],
+  "learning_objectives": [
+    "Compute the head-specific slope schedule",
+    "Build the [H, T, T] distance-bias tensor and add it to attention scores",
+    "Observe how near tokens dominate for large-slope heads and distant tokens for small-slope heads"
+  ],
+  "code": "import torch\nimport torch.nn.functional as F\nimport math\n\nbatch, heads, seq, d_head = 1, 8, 10, 8\n\n# ALiBi slopes - geometric: m_h = 2^(-8 h / H) for h in 1..H.\ndef get_slopes(H):\n    # Original paper supports H not a power of two too, but this is the core idea.\n    start = 2 ** -(2 ** -(math.log2(H) - 3)) if H > 0 else 1.0\n    return torch.tensor([start ** (i + 1) for i in range(H)])\n\nslopes = get_slopes(heads)                                    # [H]\n\n# Distance matrix: d[i, j] = j - i (<=0 for causal attention)\ni = torch.arange(seq)[:, None]\nj = torch.arange(seq)[None, :]\ndistance = (j - i).float()                                    # [T, T]\n\n# Causal mask: future positions forbidden\ncausal = (distance > 0)\n\n# ALiBi bias:  slope * distance   (negative distance -> negative bias)\nalibi = slopes[:, None, None] * distance[None, :, :]          # [H, T, T]\n\n# Dummy Q/K/V\nq = torch.randn(batch, heads, seq, d_head)\nk = torch.randn(batch, heads, seq, d_head)\nv = torch.randn(batch, heads, seq, d_head)\n\nscores = q @ k.transpose(-2, -1) / math.sqrt(d_head)          # [B, H, T, T]\nscores = scores + alibi.unsqueeze(0)                          # add ALiBi bias\nscores = scores.masked_fill(causal.unsqueeze(0).unsqueeze(0), float('-inf'))\n\nattn = F.softmax(scores, dim=-1)\nout = attn @ v\n\nprint('slopes  :', slopes.tolist())\nprint('alibi[0] (head 0) row 5:', alibi[0, 5].tolist())\nprint('alibi[7] (head 7) row 5:', alibi[7, 5].tolist())\nprint('attn row 5 head 0      :', attn[0, 0, 5].tolist())\nprint('attn row 5 head 7      :', attn[0, 7, 5].tolist())\n",
+  "annotations": [
+    {
+      "line_range": [1, 5],
+      "title": "Setup",
+      "explanation": "A modest 8-head configuration is enough to see the slope geometry spread across heads. Sequence length is short; ALiBi shines when test sequences are longer than training ones, but the mechanism is unchanged."
+    },
+    {
+      "line_range": [7, 12],
+      "title": "Slope schedule",
+      "explanation": "Slopes are a geometric progression so different heads end up with very different effective receptive fields. Steeper slopes become sharply local; gentler slopes look nearly uniform."
+    },
+    {
+      "line_range": [14, 18],
+      "title": "Signed distance",
+      "explanation": "We use j - i so past positions have negative distance and future ones positive. ALiBi only biases past positions (combined with the causal mask that kills future ones)."
+    },
+    {
+      "line_range": [20, 25],
+      "title": "Per-head ALiBi bias",
+      "explanation": "slope * (j - i) is a linear function of distance. Because slopes are positive, past tokens (j < i, distance < 0) get negative bias - farther = more negative = down-weighted in softmax."
+    },
+    {
+      "line_range": [27, 35],
+      "title": "Add bias before softmax",
+      "explanation": "The crucial detail: ALiBi is added to the pre-softmax logits, not multiplied into attention weights. Softmax then converts distance-proportional penalties into an exponentially decaying weight curve."
+    },
+    {
+      "line_range": [37, 42],
+      "title": "Compare heads",
+      "explanation": "Head 0 (steep slope) concentrates on the nearest few tokens; head 7 (gentle slope) spreads attention more uniformly. No positional embeddings were added to Q or K - positions enter purely through this additive bias."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}

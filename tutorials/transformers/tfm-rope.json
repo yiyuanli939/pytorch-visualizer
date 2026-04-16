@@ -1,0 +1,81 @@
+{
+  "slug": "tfm-rope",
+  "title": "Rotary Position Embeddings (RoPE)",
+  "description": "Encode token positions by rotating query/key vectors so attention depends only on relative distance.",
+  "track": "transformers",
+  "tags": ["attention", "positional-encoding", "transformer", "rope"],
+  "source": {
+    "repo": "labmlai/annotated_deep_learning_paper_implementations",
+    "path": "labml_nn/transformers/rope/__init__.py",
+    "url": "https://github.com/labmlai/annotated_deep_learning_paper_implementations/blob/master/labml_nn/transformers/rope/__init__.py",
+    "paper_title": "RoFormer: Enhanced Transformer with Rotary Position Embedding",
+    "paper_url": "https://arxiv.org/abs/2104.09864"
+  },
+  "estimated_minutes": 8,
+  "difficulty": "intermediate",
+  "prerequisites": ["tfm-mha", "tfm-positional-encoding"],
+  "key_concepts": [
+    "Each feature pair is rotated in 2D by an angle proportional to token position",
+    "Per-pair frequency theta_i = 10000^(-2i/d) gives a multi-scale positional code",
+    "After rotating Q and K, the attention dot product depends only on the relative offset (m-n)",
+    "Half-split pairing (i with i+d/2) lets the rotation be expressed via tensor reshapes"
+  ],
+  "learning_objectives": [
+    "Build the cos/sin frequency table once and cache it",
+    "Apply the rotation x*cos + rotate_half(x)*sin to a query/key tensor",
+    "Verify that the rotated dot product is invariant under a constant position shift"
+  ],
+  "code": "import torch\nimport torch.nn as nn\n\nd_head = 8\nseq_len = 4\n\n# Per-feature-pair frequencies: theta_i = 10000^(-2i/d), i in [0, d/2)\nhalf = d_head // 2\ni = torch.arange(half, dtype=torch.float32)\ntheta = 1.0 / (10000.0 ** (2 * i / d_head))\n\n# Position * frequency table -> shape [seq_len, half]\npositions = torch.arange(seq_len, dtype=torch.float32)\nangles = positions[:, None] * theta[None, :]\n\n# Duplicate so cos/sin align with the full d_head dimension\ncos = torch.cat([angles.cos(), angles.cos()], dim=-1)\nsin = torch.cat([angles.sin(), angles.sin()], dim=-1)\n\n# A pretend query tensor: [batch=1, heads=1, seq, d_head]\nq = torch.randn(1, 1, seq_len, d_head)\n\n# rotate_half: split last dim into [a, b], return [-b, a]\na, b = q[..., :half], q[..., half:]\nq_rotated_half = torch.cat([-b, a], dim=-1)\n\n# Apply RoPE: q_out = q*cos + rotate_half(q)*sin\nq_rope = q * cos + q_rotated_half * sin\n\n# Same trick for keys (using a different random tensor)\nk = torch.randn(1, 1, seq_len, d_head)\na2, b2 = k[..., :half], k[..., half:]\nk_rotated_half = torch.cat([-b2, a2], dim=-1)\nk_rope = k * cos + k_rotated_half * sin\n\n# Attention scores under RoPE\nscores = q_rope @ k_rope.transpose(-2, -1)\n",
+  "annotations": [
+    {
+      "line_range": [1, 5],
+      "title": "Setup",
+      "explanation": "We work with a single 8-dim head over 4 positions. RoPE requires d_head to be even because features are processed in pairs."
+    },
+    {
+      "line_range": [7, 10],
+      "title": "Frequency schedule",
+      "explanation": "Each feature pair i gets its own angular frequency theta_i = 10000^(-2i/d). Low i rotates fast (captures local position); high i rotates slowly (captures long-range position). This is the same exponential schedule as sinusoidal PE."
+    },
+    {
+      "line_range": [12, 14],
+      "title": "Position * frequency table",
+      "explanation": "angles[m, i] = m * theta_i. Each row is one token position; each column is one frequency. Shape [seq_len, half]."
+    },
+    {
+      "line_range": [16, 18],
+      "title": "Cos/sin table padded to full head dim",
+      "explanation": "We duplicate the [seq, half] table to [seq, d_head] so it broadcasts against the full query tensor. The duplication mirrors the half-split rotation we apply next."
+    },
+    {
+      "line_range": [20, 21],
+      "title": "Make a query tensor",
+      "explanation": "Shape [batch, heads, seq, d_head]. In a real transformer this comes from the Q linear projection."
+    },
+    {
+      "line_range": [23, 25],
+      "title": "rotate_half",
+      "explanation": "Split q on the last dim into halves [a, b], return [-b, a]. This is the algebraic trick that lets the 2D rotation per pair be expressed with a single concat instead of a per-pair loop."
+    },
+    {
+      "line_range": [27, 28],
+      "title": "Apply the rotation",
+      "explanation": "q_rope = q*cos + rotate_half(q)*sin is exactly a 2D rotation by angle = position * theta, applied independently to each feature pair. Inspect q vs q_rope: same shape, but values mixed across the half-split."
+    },
+    {
+      "line_range": [30, 34],
+      "title": "Same trick for K",
+      "explanation": "Keys get the identical rotation. The crucial property is that q_m \u00b7 k_n now depends only on (m - n), so the model sees relative positions for free."
+    },
+    {
+      "line_range": [36, 37],
+      "title": "Attention scores",
+      "explanation": "The dot product q_rope @ k_rope^T gives the standard attention matrix. Try shifting all positions by the same constant and recomputing \u2014 the score matrix is unchanged. That is the RoPE invariant."
+    }
+  ],
+  "step_annotations": null,
+  "trace_validated": false,
+  "generated_by": "claude-opus-4-6",
+  "generated_at": "2026-04-15",
+  "schema_version": "1.0"
+}
