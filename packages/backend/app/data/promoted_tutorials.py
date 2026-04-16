@@ -29,6 +29,13 @@ def promote_json_tutorials(legacy_tutorials: dict[str, dict[str, Any]]) -> dict[
 
     for live_slug, rel_path in PROMOTED_JSON_TUTORIALS.items():
         tutorial_path = _repo_root() / rel_path
+        if not tutorial_path.exists():
+            logger.warning(
+                "Skipping promoted tutorial '%s'; source file not found: %s",
+                live_slug,
+                tutorial_path,
+            )
+            continue
         payload = json.loads(tutorial_path.read_text())
         try:
             trace = Tracer(max_steps=500).execute(payload["code"])

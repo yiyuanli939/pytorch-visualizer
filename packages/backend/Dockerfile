@@ -13,6 +13,7 @@ RUN pip install --no-cache-dir /app/trace-engine
 RUN pip install --no-cache-dir fastapi "uvicorn[standard]>=0.20" "sse-starlette>=1.6"
 
 COPY packages/backend/app /app/backend/app
+COPY tutorials /app/tutorials
 
 EXPOSE 8000
 
